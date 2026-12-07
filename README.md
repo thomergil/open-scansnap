@@ -5,6 +5,8 @@
 Scan from a ScanSnap scanner on your Mac, over Wi-Fi or USB, without
 ScanSnap Home.
 
+[☕ Buy me a coffee](https://www.buymeacoffee.com/thomer)
+
 <p><img src="docs/images/menu-bar.png" width="804" alt="Open ScanSnap's menu, open from its icon in the menu bar, with its Processing options and the Show-through choices"></p>
 
 ## Features
@@ -148,4 +150,4 @@ ScanSnap and ScanSnap Home are trademarks of PFU Limited, a Ricoh company.
 Open ScanSnap is not affiliated with or endorsed by PFU or Ricoh. Mac and
 macOS are trademarks of Apple Inc.
 
-☕ [Buy me a coffee](https://www.buymeacoffee.com/thomer)
+[☕ Buy me a coffee](https://www.buymeacoffee.com/thomer)
