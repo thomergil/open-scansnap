@@ -582,28 +582,16 @@ class SettingsMenuTest(Offscreen):
             self.saved("scan_2")
         opened.assert_not_called()
 
-    def test_about_shows_the_icon_the_version_and_links(self):
-        from openscansnap import HOMEPAGE, __version__, menubar
+    def test_about_reopens_the_same_panel(self):
+        from openscansnap import menubar
 
-        options = menubar.about_options()
-        self.assertEqual(options["ApplicationName"], menubar.APP_NAME)
-        self.assertEqual(options["ApplicationVersion"], __version__)
-        self.assertEqual(options["Version"], "")  # no build number beside it
-        self.assertIsNotNone(options["ApplicationIcon"])
-        credits = options["Credits"]
-        self.assertEqual(
-            str(credits.string()),
-            HOMEPAGE.removeprefix("https://") + "\n\nBuy me a coffee",
-        )
-        self.assertEqual(
-            str(credits.attribute_atIndex_effectiveRange_("NSLink", 0, None)[0]),
-            HOMEPAGE,
-        )
-        index = credits.string().index("Buy me a coffee")
-        self.assertEqual(
-            str(credits.attribute_atIndex_effectiveRange_("NSLink", index, None)[0]),
-            "https://www.buymeacoffee.com/thomer",
-        )
+        with mock.patch.object(menubar, "AboutPanel") as panel:
+            self.bar.about_(None)
+            self.bar.about_(None)
+
+        panel.alloc.assert_called_once_with()
+        panel.alloc.return_value.init.assert_called_once_with()
+        self.assertEqual(panel.alloc.return_value.init.return_value.open.call_count, 2)
 
     def test_defaults_are_shown(self):
         self.assertEqual(

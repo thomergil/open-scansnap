@@ -34,6 +34,7 @@ binaries = [
 ]
 datas = [
     (os.path.join(ROOT, "openscansnap", "defaults.toml"), "openscansnap"),
+    (os.path.join(ROOT, "openscansnap", "buy-me-a-coffee.png"), "openscansnap"),
     *[(os.path.join(TESSDATA, f"{language}.traineddata"), "tesseract/share/tessdata") for language in LANGUAGES],
     # output formats (tsv, hocr, pdf) and the font of the PDF text layer
     (os.path.join(TESSDATA, "configs"), "tesseract/share/tessdata/configs"),

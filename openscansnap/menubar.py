@@ -21,11 +21,6 @@ from typing import NamedTuple
 
 import objc
 from AppKit import (
-    NSAboutPanelOptionApplicationIcon,
-    NSAboutPanelOptionApplicationName,
-    NSAboutPanelOptionApplicationVersion,
-    NSAboutPanelOptionCredits,
-    NSAboutPanelOptionVersion,
     NSAlert,
     NSAlertFirstButtonReturn,
     NSAlertStyleCritical,
@@ -47,7 +42,6 @@ from AppKit import (
     NSGraphicsContext,
     NSImage,
     NSImageSymbolConfiguration,
-    NSLinkAttributeName,
     NSMenu,
     NSMenuItem,
     NSModalResponseOK,
@@ -83,8 +77,6 @@ from PyObjCTools import AppHelper
 
 from . import (
     APP_NAME,
-    HOMEPAGE,
-    __version__,
     appicon,
     bundle,
     config,
@@ -97,6 +89,7 @@ from . import (
     scanner,
     updates,
 )
+from .aboutpanel import AboutPanel
 from .monitor import Snapshot, State, Via
 from .options import (
     AUTOMATIC_LANGUAGE,
@@ -444,41 +437,6 @@ def working(snapshot: Snapshot) -> bool:
     return snapshot.state == State.SCANNING or snapshot.making > 0
 
 
-def about_options() -> dict:
-    """The About window's app identity and links."""
-    font = NSFont.systemFontOfSize_(NSFont.smallSystemFontSize())
-    credits = (
-        NSAttributedString.alloc()
-        .initWithString_attributes_(
-            HOMEPAGE.removeprefix("https://"),
-            {
-                NSLinkAttributeName: NSURL.URLWithString_(HOMEPAGE),
-                NSFontAttributeName: font,
-            },
-        )
-        .mutableCopy()
-    )
-    credits.appendAttributedString_(NSAttributedString.alloc().initWithString_("\n\n"))
-    credits.appendAttributedString_(
-        NSAttributedString.alloc().initWithString_attributes_(
-            "Buy me a coffee",
-            {
-                NSLinkAttributeName: NSURL.URLWithString_(
-                    "https://www.buymeacoffee.com/thomer"
-                ),
-                NSFontAttributeName: font,
-            },
-        )
-    )
-    return {
-        NSAboutPanelOptionApplicationIcon: appicon.image(),
-        NSAboutPanelOptionApplicationName: APP_NAME,
-        NSAboutPanelOptionApplicationVersion: __version__,
-        NSAboutPanelOptionVersion: "",  # no build number beside the version
-        NSAboutPanelOptionCredits: credits,
-    }
-
-
 def icon_of(snapshot: Snapshot) -> Icon:
     """The icon for snapshot: on while the scanner can be used; marked
     ALERT while something needs the user (an error state, or a PDF that
@@ -571,6 +529,7 @@ class MenuBar(NSObject):
         menu = NSMenu.alloc().init()
         menu.setAutoenablesItems_(False)
         self.wifi_window = None  # opened from the menu
+        self.about_panel = None
         # what is: the scanner's state, which scanner, its Wi-Fi network
         self.status_line = self.add(menu, "")
         self.status_line.setEnabled_(False)
@@ -1013,11 +972,9 @@ class MenuBar(NSObject):
         self.show_settings()
 
     def about_(self, _sender) -> None:
-        """macOS's own About window: the icon, the version, a link to the
-        project."""
-        app = NSApplication.sharedApplication()
-        app.activateIgnoringOtherApps_(True)
-        app.orderFrontStandardAboutPanelWithOptions_(about_options())
+        if self.about_panel is None:
+            self.about_panel = AboutPanel.alloc().init()
+        self.about_panel.open()
 
     def applicationShouldTerminate_(self, _app) -> int:
         """A quit from outside the menu (an Apple event, logout, Sparkle

@@ -7,6 +7,7 @@
 #                     NOTARY_ISSUER_ID, the image is notarized and stapled
 #   RELEASE=1         refuse to finish without a Developer ID identity and notarization
 #   PYTHON            Python 3.13 to build with (default: Homebrew's python3.13)
+#   TESSERACT_PREFIX  prepared Tesseract keg to bundle (default: the Homebrew keg)
 #
 # Needs SANE built into sane-prefix/ and Tesseract from Homebrew (see docs/DEVELOPMENT.md).
 # Python dependencies are wheels pinned by hash in requirements*.txt; nothing
@@ -22,7 +23,13 @@ SPARKLE_SHA256=1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27
 SPARKLE_ACCOUNT=open-scansnap  # Keychain account of the update-signing key
 CACHE=build/cache
 
-for need in sane-prefix/bin/scanimage "$(brew --prefix tesseract)/bin/tesseract" "$PYTHON"; do
+if [ -n "${TESSERACT_PREFIX:-}" ]; then
+  set -- --other "Tesseract=$TESSERACT_PREFIX/LICENSE"
+else
+  TESSERACT_PREFIX=$(brew --prefix tesseract)
+  set --
+fi
+for need in sane-prefix/bin/scanimage "$TESSERACT_PREFIX/bin/tesseract" "$PYTHON"; do
   [ -x "$need" ] || { echo "$need not found; see docs/DEVELOPMENT.md (Install)." >&2; exit 1; }
 done
 
@@ -67,14 +74,13 @@ if [ "${RELEASE:-}" = 1 ] && { [ "$SIGNING_IDENTITY" = - ] || [ -z "${NOTARY_KEY
   exit 1
 fi
 
-TESSERACT_PREFIX=$(brew --prefix tesseract)
 LICENSES=$PWD/$B/Licenses
 # the app runs on Python (CPython: python/ holds the packages, and macOS
 # folder names ignore case) and PyInstaller's bootloader, and carries both
 PYTHON_LICENSE=$("$VPY" -c 'import sysconfig; print(sysconfig.get_path("stdlib") + "/LICENSE.txt")')
 "$VPY" packaging/macos/licenses.py "$LICENSES" --other "Sparkle=$SPARKLE/LICENSE" \
   --other "tessdata_fast=$LANGUAGE_DIR/LICENSE" --other "CPython=$PYTHON_LICENSE" \
-  --python pyinstaller \
+  "$@" --python pyinstaller \
   sane-prefix/bin/scanimage sane-prefix/lib/libsane.1.dylib \
   sane-prefix/lib/sane/libsane-fujitsu.1.so "$TESSERACT_PREFIX/bin/tesseract"
 ICON=$PWD/$B/$APP_NAME.icns
