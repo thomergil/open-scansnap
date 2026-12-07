@@ -582,7 +582,7 @@ class SettingsMenuTest(Offscreen):
             self.saved("scan_2")
         opened.assert_not_called()
 
-    def test_about_shows_the_icon_the_version_and_the_project(self):
+    def test_about_shows_the_icon_the_version_and_links(self):
         from openscansnap import HOMEPAGE, __version__, menubar
 
         options = menubar.about_options()
@@ -591,10 +591,17 @@ class SettingsMenuTest(Offscreen):
         self.assertEqual(options["Version"], "")  # no build number beside it
         self.assertIsNotNone(options["ApplicationIcon"])
         credits = options["Credits"]
-        self.assertEqual(str(credits.string()), HOMEPAGE.removeprefix("https://"))
+        self.assertEqual(
+            str(credits.string()), HOMEPAGE.removeprefix("https://") + "\n\nBuy me a coffee"
+        )
         self.assertEqual(
             str(credits.attribute_atIndex_effectiveRange_("NSLink", 0, None)[0]),
             HOMEPAGE,
+        )
+        index = credits.string().index("Buy me a coffee")
+        self.assertEqual(
+            str(credits.attribute_atIndex_effectiveRange_("NSLink", index, None)[0]),
+            "https://www.buymeacoffee.com/thomer",
         )
 
     def test_defaults_are_shown(self):
