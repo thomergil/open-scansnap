@@ -592,7 +592,8 @@ class SettingsMenuTest(Offscreen):
         self.assertIsNotNone(options["ApplicationIcon"])
         credits = options["Credits"]
         self.assertEqual(
-            str(credits.string()), HOMEPAGE.removeprefix("https://") + "\n\nBuy me a coffee"
+            str(credits.string()),
+            HOMEPAGE.removeprefix("https://") + "\n\nBuy me a coffee",
         )
         self.assertEqual(
             str(credits.attribute_atIndex_effectiveRange_("NSLink", 0, None)[0]),

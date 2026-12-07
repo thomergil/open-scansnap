@@ -447,15 +447,29 @@ def working(snapshot: Snapshot) -> bool:
 def about_options() -> dict:
     """The About window's app identity and links."""
     font = NSFont.systemFontOfSize_(NSFont.smallSystemFontSize())
-    credits = NSAttributedString.alloc().initWithString_attributes_(
-        HOMEPAGE.removeprefix("https://"),
-        {NSLinkAttributeName: NSURL.URLWithString_(HOMEPAGE), NSFontAttributeName: font},
-    ).mutableCopy()
+    credits = (
+        NSAttributedString.alloc()
+        .initWithString_attributes_(
+            HOMEPAGE.removeprefix("https://"),
+            {
+                NSLinkAttributeName: NSURL.URLWithString_(HOMEPAGE),
+                NSFontAttributeName: font,
+            },
+        )
+        .mutableCopy()
+    )
     credits.appendAttributedString_(NSAttributedString.alloc().initWithString_("\n\n"))
-    credits.appendAttributedString_(NSAttributedString.alloc().initWithString_attributes_(
-        "Buy me a coffee",
-        {NSLinkAttributeName: NSURL.URLWithString_("https://www.buymeacoffee.com/thomer"), NSFontAttributeName: font},
-    ))
+    credits.appendAttributedString_(
+        NSAttributedString.alloc().initWithString_attributes_(
+            "Buy me a coffee",
+            {
+                NSLinkAttributeName: NSURL.URLWithString_(
+                    "https://www.buymeacoffee.com/thomer"
+                ),
+                NSFontAttributeName: font,
+            },
+        )
+    )
     return {
         NSAboutPanelOptionApplicationIcon: appicon.image(),
         NSAboutPanelOptionApplicationName: APP_NAME,
