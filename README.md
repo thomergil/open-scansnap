@@ -147,3 +147,5 @@ Open ScanSnap is built on this free software, all of it inside the app:
 ScanSnap and ScanSnap Home are trademarks of PFU Limited, a Ricoh company.
 Open ScanSnap is not affiliated with or endorsed by PFU or Ricoh. Mac and
 macOS are trademarks of Apple Inc.
+
+☕ [Buy me a coffee](https://www.buymeacoffee.com/thomer)
