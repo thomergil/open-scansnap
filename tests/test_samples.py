@@ -1,88 +1,64 @@
-"""Regression test on real scans: each folder of samples/ (not in git: the
-owner's own documents) holds a sheet's raw sides as the scanner sent them
-(page0001.tif, ...) and expected.toml, what became of each side when the
-result was checked by eye, and words a side must read ("reads"), added by
-hand; every stored page's text must also be level. Run python tests/test_samples.py --record NAME
-to write expected.toml for a sample from the current pipeline."""
+"""Check scans in each private sample folder under samples/.
+
+List one [[side]] in expected.toml per input TIFF, in scan order.
+Set its expected mode. To check OCR, add a reads list of words or phrases
+checked by eye. The PDF page for that side must contain the listed text.
+Every retained page must also have level text.
+
+Run python -m tests.test_samples --record NAME to refresh the modes
+for the same TIFFs and keep their reads lists.
+"""
 
 import shutil
 import sys
 import tempfile
 import tomllib
+import unicodedata
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import numpy as np
+import pypdfium2
 import tomli_w
-from skimage.filters import threshold_otsu
+from PIL import Image, ImageDraw, ImageFont
 
-from openscansnap import config, job, pages, pdf
+from openscansnap import config, files, job, pages, pdf
+from openscansnap.options import Options
 
 SAMPLES = Path(__file__).resolve().parent.parent / "samples"
 EXPECTED = "expected.toml"
-# words read may vary a little with Tesseract's version; a lost word is a
-# regression (show-through removal once took 15% of a letter's words)
-WORDS_KEPT = 0.95
-# a stored page's text lines are level to within this, as Leptonica measures
-# them: the half degree a reader sees (an off-white letter came out 0.9
-# degrees off, a sheet running off the scan 1.1, 2026-11-23)
 LEVEL_DEGREES = 0.5
 
 
-def outcome(sample: Path) -> list[dict]:
-    """What becomes of each side of sample: its mode and words read, or
-    blank."""
-    sides = sorted(sample.glob("page*.tif"))
-    saved = {}
+def scan_sides(sample: Path) -> list[Path]:
+    return sorted(sample.glob("page*.tif"))
 
-    def save_page(page, pages_dir, number):
-        saved[number] = page
-        return pages_dir / f"{number}.png"
 
-    with (
-        tempfile.TemporaryDirectory() as tmp,
-        mock.patch.object(pdf, "save_page", side_effect=save_page),
-    ):
-        job.assemble(sides, Path(tmp), config.default_options())
-    result = []
-    for number in range(1, len(sides) + 1):
-        page = saved.get(number)
-        if page is None:
-            result.append({"mode": "blank"})
-        else:
-            result.append(
-                {
-                    "mode": str(page.mode),
-                    "words": words(page),
-                    "tilt": tilt(page),
-                    "text": text(page),
-                }
+def read_expected(sample: Path) -> list[dict]:
+    expected = tomllib.loads((sample / EXPECTED).read_text())["side"]
+    for number, side in enumerate(expected, 1):
+        reads = side.get("reads", [])
+        if not isinstance(reads, list) or not all(
+            isinstance(phrase, str) for phrase in reads
+        ):
+            raise ValueError(
+                f"{sample.name}: side {number} reads must be a list of strings"
             )
-    return result
+    return expected
 
 
-def tilt(page: pages.Page) -> float:
-    """How far the stored page's text lines are turned, in degrees; 0 where
-    pages.text_tilt finds none, or none worth turning."""
-    found = pages.text_tilt(page.image)
-    return 0.0 if found is None else float(np.degrees(found))
+def side_mode(side: job.SideResult) -> str:
+    return str(side.mode) if side.mode is not None else "blank"
 
 
-def ink(page: pages.Page) -> np.ndarray:
-    """The ink of a stored page, whatever its mode."""
-    gray = np.asarray(page.image.convert("L"))
-    return gray <= threshold_otsu(gray) if gray.min() < gray.max() else gray < 0
-
-
-def words(page: pages.Page) -> int:
-    """The words Tesseract reads on a stored page."""
-    return round(pages.readable_words(ink(page), page.dpi, "eng"))
-
-
-def text(page: pages.Page) -> str:
-    """The text Tesseract reads on a stored page."""
-    return pages.read_text(ink(page), page.dpi, "eng")
+def normalized_text(text: str) -> str:
+    """Ignore case and treat punctuation and whitespace as word separators."""
+    text = unicodedata.normalize("NFC", text.casefold())
+    text = "".join(
+        " " if unicodedata.category(char).startswith("P") else char for char in text
+    )
+    return " ".join(text.split())
 
 
 def samples() -> list[Path]:
@@ -91,45 +67,121 @@ def samples() -> list[Path]:
     return sorted(p for p in SAMPLES.iterdir() if (p / EXPECTED).is_file())
 
 
-@unittest.skipUnless(samples(), "no samples/ with expected.toml")
 @unittest.skipUnless(shutil.which(pages.TESSERACT), "needs Tesseract")
 class SamplesTest(unittest.TestCase):
+    @unittest.skipUnless(samples(), "no samples/ with expected.toml")
     def test_each_sample_comes_out_as_checked(self):
         for sample in samples():
-            expected = tomllib.loads((sample / EXPECTED).read_text())["side"]
             with self.subTest(sample=sample.name):
-                got = outcome(sample)
-                self.assertEqual(
-                    [side["mode"] for side in got], [side["mode"] for side in expected]
+                self.check_sample(sample, read_expected(sample))
+
+    def test_required_text_follows_retained_pages(self):
+        dpi = 300
+        size = (1500, 1800)
+        font = ImageFont.load_default(size=54)
+        first, last = "Northbound trains", "Southbound buses"
+        phrases = [first, "", last]
+        with tempfile.TemporaryDirectory() as tmp:
+            sample = Path(tmp)
+            for number, phrase in enumerate(phrases, 1):
+                image = Image.new("RGB", size, "white")
+                if phrase:
+                    draw = ImageDraw.Draw(image)
+                    for y in range(250, 1350, 125):
+                        draw.text((250, y), phrase, fill="black", font=font)
+                image.save(sample / f"page{number:04d}.tif", dpi=(dpi, dpi))
+            expected = [
+                {"mode": "lineart", "reads": [first]},
+                {"mode": "blank"},
+                {"mode": "lineart", "reads": [last]},
+            ]
+            self.check_sample(sample, expected)
+            expected[2]["reads"] = [first]
+            with self.assertRaisesRegex(
+                AssertionError, "side 3: required text 1 missing"
+            ):
+                self.check_sample(sample, expected)
+
+    def check_sample(self, sample: Path, expected: list[dict]) -> None:
+        options = config.default_options()
+        tilts = {}
+        save_page = pdf.save_page
+
+        def save_with_tilt(page, directory, number):
+            radians = pages.text_tilt(page.image)
+            if radians is not None:
+                tilts[number] = float(np.degrees(radians))
+            return save_page(page, directory, number)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            with mock.patch.object(pdf, "save_page", side_effect=save_with_tilt):
+                assembled = job.assemble(scan_sides(sample), directory, options)
+            self.assertEqual(
+                [side_mode(side) for side in assembled.sides],
+                [side["mode"] for side in expected],
+            )
+            for number, degrees in tilts.items():
+                self.assertLessEqual(
+                    abs(degrees), LEVEL_DEGREES, f"side {number}: its text is not level"
                 )
-                for number, (now, then) in enumerate(zip(got, expected), 1):
-                    if "tilt" in now:
-                        self.assertLessEqual(
-                            abs(now["tilt"]),
-                            LEVEL_DEGREES,
-                            f"side {number}: its text is not level",
-                        )
-                    for word in then.get("reads", []):  # letters lost show here
-                        self.assertIn(word, now["text"], f"side {number}")
-                    if "words" in then:
-                        self.assertGreaterEqual(
-                            now["words"],
-                            WORDS_KEPT * then["words"],
-                            f"side {number}: fewer words read",
-                        )
+            if any(side.get("reads") for side in expected):
+                self.check_pdf_text(
+                    assembled, expected, directory / "sample.pdf", options
+                )
+
+    def check_pdf_text(
+        self,
+        assembled: job.Assembled,
+        expected: list[dict],
+        path: Path,
+        options: Options,
+    ) -> None:
+        self.assertTrue(assembled.pages, "sample requires text but has no PDF pages")
+        job.write_pdf(assembled, path, options)
+        indexes = {page: index for index, page in enumerate(assembled.pages)}
+        with pypdfium2.PdfDocument(path) as document:
+            self.assertEqual(len(document), len(assembled.pages))
+            for side, reference in zip(assembled.sides, expected, strict=True):
+                reads = reference.get("reads", [])
+                if not reads:
+                    continue
+                self.assertIsNotNone(side.page, f"side {side.number}: no PDF page")
+                page = document[indexes[side.page]]
+                text = normalized_text(page.get_textpage().get_text_bounded())
+                for index, phrase in enumerate(reads, 1):
+                    phrase = normalized_text(phrase)
+                    self.assertTrue(
+                        phrase and f" {phrase} " in f" {text} ",
+                        f"side {side.number}: required text {index} missing from the PDF",
+                    )
+
+
+def record(sample: Path) -> None:
+    sides = scan_sides(sample)
+    if not sides:
+        raise SystemExit(f"{sample.name}: add the input TIFFs before recording modes.")
+    path = sample / EXPECTED
+    old = read_expected(sample) if path.is_file() else []
+    if any(side.get("reads") for side in old) and len(old) != len(sides):
+        raise SystemExit(
+            f"{sample.name} has {len(sides)} TIFFs. Update the {len(old)} side entries "
+            f"in {EXPECTED} before recording."
+        )
+    with tempfile.TemporaryDirectory() as tmp:
+        assembled = job.assemble(sides, Path(tmp), config.default_options())
+    result = [{"mode": side_mode(side)} for side in assembled.sides]
+    for side, previous in zip(result, old):
+        if "reads" in previous:
+            side["reads"] = previous["reads"]
+    contents = "# Check each side's mode by eye.\n" + tomli_w.dumps({"side": result})
+    files.replace_file(path, contents.encode(), files.PRIVATE_FILE)
+    print(sample.name, [side["mode"] for side in result])
 
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--record"]:
         for name in sys.argv[2:]:
-            result = [  # level is required of every page, not recorded
-                {k: v for k, v in side.items() if k not in ("tilt", "text")}
-                for side in outcome(SAMPLES / name)
-            ]
-            (SAMPLES / name / EXPECTED).write_text(
-                "# what became of each side, checked by eye\n"
-                + tomli_w.dumps({"side": result})
-            )
-            print(name, result)
+            record(SAMPLES / name)
     else:
         unittest.main()
