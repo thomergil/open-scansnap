@@ -89,6 +89,8 @@ class Device(Protocol):
 
     def read(self, names: tuple[str, ...]) -> dict[str, int]: ...
 
+    def listed_model(self) -> str | None: ...
+
     def close(self) -> None: ...
 
 
@@ -345,6 +347,21 @@ def identity_of(device: Device) -> Identity | None:
     )
 
 
+def model_of(device: Device) -> sane.Model:
+    """How to scan with the device's model (sane.MODELS). The Wi-Fi backend
+    names the model in an option; Homebrew's backend only in its list of
+    scanners."""
+    name = None
+    try:
+        if device.has(MODEL_NAME):
+            name = saneapi.shown(device.read_text(MODEL_NAME))
+        else:
+            name = device.listed_model()
+    except saneapi.SaneError as e:
+        log.info("cannot read the scanner's model: %s", e)
+    return sane.model_named(name, device.has("ald"))
+
+
 def via_of(device_name: str) -> Via:
     return Via.USB if device_name == sane.USB_DEVICE else Via.WIFI
 
@@ -387,20 +404,20 @@ class Monitor:
     def __init__(
         self,
         connect: Callable[[], Device],
-        scan: Callable[[str], Callable[[job.Progress], Path]],
+        scan: Callable[[sane.Target], Callable[[job.Progress], Path]],
         poll: float = POLL_SECONDS,
         retry: float = RETRY_SECONDS,
     ):
         """connect opens the scanner (raising saneapi.SaneError, or
         sane.ScanError when it is not set up). scan takes the sheets in from
-        the scanner of that SANE device name and returns what makes their
-        PDF: a call that returns the PDF, telling its progress as it goes
-        (job.Progress). Both raise sane.ScanError for
-        problems the user can fix."""
+        the scanner it is given and returns what makes their PDF: a call
+        that returns the PDF, telling its progress as it goes
+        (job.Progress). Both raise sane.ScanError for problems the user can
+        fix."""
         self._connect, self._scan = connect, scan
         self._device: Device | None = None  # the open scanner; its thread's own
         self._last: dict[str, int] | None = None  # its sensors' last reading
-        self._device_name: str | None = None  # of the scanner last opened
+        self._target: sane.Target | None = None  # the scanner last opened
         self._why = "at start"  # reason for the next connection, for the log
         self._pdfs: queue.Queue[tuple[Callable[[job.Progress], Path], Future]] = (
             queue.Queue()
@@ -512,7 +529,10 @@ class Monitor:
                 self._run_jobs()
                 self._wait(self._retry)
                 return
-            self._device_name = self._device.name
+            target = sane.Target(self._device.name, model_of(self._device))
+            if self._target is None or target.model != self._target.model:
+                log.info("scanner model %s", target.model)
+            self._target = target
             via = via_of(self._device.name)
             log.info("connected over %s %s: %s", via, self._why, self._device.name)
             self._set(
@@ -579,7 +599,7 @@ class Monitor:
     def _run_scan(self) -> None:
         self._set(state=State.SCANNING, message="", failure="")
         try:
-            make_pdf = self._scan(self._device_name)
+            make_pdf = self._scan(self._target)
         except sane.ScanError as e:
             self._set(state=State.READY, message=str(e))
         except Exception as e:  # shown, not lost with the thread

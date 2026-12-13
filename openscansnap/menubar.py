@@ -1096,14 +1096,14 @@ def shimmer_frames(icon: NSImage) -> list[NSImage]:
 
 
 def scan_with_settings(
-    device_name: str, store: review.Store
+    target: sane.Target, store: review.Store
 ) -> Callable[[job.Progress], Path]:
-    """Take the sheets in from the scanner device_name; return what makes
-    their PDF, with the settings of when they were scanned, and keeps the
-    scan in store for review."""
+    """Take the sheets in from the scanner target; return what makes their
+    PDF, with the settings of when they were scanned, and keeps the scan in
+    store for review."""
     settings = config.load()  # the file may have changed since the app started
     keep_raw = config.RAW_DIR if settings.debug else None
-    batch = job.scan(settings.options, device_name, keep_raw)
+    batch = job.scan(settings.options, target, keep_raw)
     return lambda progress: job.finish(
         batch, settings.out_dir, settings.options, progress, store.keep
     )
@@ -1142,11 +1142,12 @@ def main() -> None:
     for chatty in QUIET_LOGGERS:  # a line per font table and step of every PDF
         logging.getLogger(chatty).setLevel(logging.WARNING)
     log.info(
-        "%s %s started: %s, SANE %s, macOS %s, Python %s",
+        "%s %s started: %s, SANE %s%s, macOS %s, Python %s",
         APP_NAME,
         __version__,
         "app" if bundle.FROZEN else f"checkout {bundle.ROOT}",
         bundle.SANE_PREFIX,
+        " (Homebrew's: USB only)" if bundle.USE_HOMEBREW_SANE else "",
         platform.mac_ver()[0],
         platform.python_version(),
     )

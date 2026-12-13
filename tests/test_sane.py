@@ -196,6 +196,27 @@ class ScannerTest(unittest.TestCase):
             self.assertEqual(conf.read_text().splitlines()[-1], f"wifi {HOST}")
 
 
+class ModelTest(unittest.TestCase):
+    def test_a_model_not_known_uses_auto_length_detection_where_it_has_it(self):
+        for name in ("ScanSnap iX1600", None):
+            with self.subTest(name=name):
+                offered = sane.model_named(name, has_auto_length=True)
+                not_offered = sane.model_named(name, has_auto_length=False)
+
+                self.assertEqual(offered.name, name)
+                self.assertIn("--ald=yes", offered.options)
+                self.assertNotIn("--ald=yes", not_offered.options)
+
+    def test_a_known_model_scans_as_listed_whatever_its_backend_offers(self):
+        for name, known in sane.MODELS.items():
+            with self.subTest(name=name):
+                offered = sane.model_named(name, has_auto_length=True)
+                not_offered = sane.model_named(name, has_auto_length=False)
+
+                self.assertEqual(offered, known)
+                self.assertEqual(not_offered, known)
+
+
 class ScanCommandTest(unittest.TestCase):
     def test_missing_language_is_reported_before_any_paper_moves(self):
         with (
@@ -208,7 +229,7 @@ class ScanCommandTest(unittest.TestCase):
             job.run(
                 Path(tmp),
                 replace(config.default_options(), language="eng+zzz"),
-                sane.USB_DEVICE,
+                sane.Target(sane.USB_DEVICE, sane.Model(None)),
             )
         scan.assert_not_called()
 

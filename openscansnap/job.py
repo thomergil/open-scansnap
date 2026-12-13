@@ -129,16 +129,19 @@ class Batch:
 
 
 def run(
-    out_dir: Path, options: Options, device_name: str, keep_raw: Path | None = None
+    out_dir: Path,
+    options: Options,
+    target: sane.Target,
+    keep_raw: Path | None = None,
 ) -> Path:
-    """Scan every sheet in the feeder of the scanner device_name (SANE's
-    name) into a new PDF in out_dir, as options say; return the PDF. With keep_raw, the raw sides are also copied to a
-    folder named after the PDF there, before anything else happens to
-    them."""
-    return finish(scan(options, device_name, keep_raw), out_dir, options)
+    """Scan every sheet in the feeder of the scanner target into a new PDF
+    in out_dir, as options say; return the PDF. With keep_raw, the raw
+    sides are also copied to a folder named after the PDF there, before
+    anything else happens to them."""
+    return finish(scan(options, target, keep_raw), out_dir, options)
 
 
-def scan(options: Options, device_name: str, keep_raw: Path | None = None) -> Batch:
+def scan(options: Options, target: sane.Target, keep_raw: Path | None = None) -> Batch:
     """The scanner's part: every sheet in the feeder, as raw sides. Checks
     first that the PDF can be made with options' language, before any paper
     moves."""
@@ -155,8 +158,8 @@ def scan(options: Options, device_name: str, keep_raw: Path | None = None) -> Ba
         sides_dir = Path(tempfile.mkdtemp(prefix=SIDES_PREFIX))
         stopped = None
         try:
-            with logs.timed(log, f"scanning on {device_name}"):
-                sides = sane.scan(sides_dir, device_name)
+            with logs.timed(log, f"scanning on {target.device_name}"):
+                sides = sane.scan(sides_dir, target)
         except sane.ScanStopped as e:
             sides, stopped = e.pages, e
         except BaseException:

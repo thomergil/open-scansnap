@@ -77,6 +77,9 @@ Look for `checking for jpeg_start_decompress in -ljpeg... yes` in configure
 output. The backend lists the Wi-Fi scanner only with libjpeg-turbo or
 libjpeg 8 or later.
 
+Without `sane-prefix/`, the checkout uses Homebrew's SANE (`brew install
+sane-backends`): USB only, no Wi-Fi.
+
 Install uv with `brew install uv`. `uv run` uses Python 3.13, downloading it
 if needed, and installs the `pyproject.toml` dependencies into `.venv` at the
 versions in `uv.lock`.
