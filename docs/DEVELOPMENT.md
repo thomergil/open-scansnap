@@ -9,7 +9,7 @@ the command line. After Install and Set up below, run from the repository
 root:
 
 ```sh
-.venv/bin/python -m openscansnap scan     # writes ~/Downloads/scan_<date>_<time>.pdf
+uv run open-scansnap scan     # writes ~/Downloads/scan_<date>_<time>.pdf
 ```
 
 ## How it works
@@ -95,12 +95,25 @@ Check that `./configure` printed `checking for jpeg_start_decompress in
 -ljpeg... yes`. Wi-Fi scanning needs SANE built with libjpeg-turbo (or
 libjpeg 8 or later); without it, the backend does not list the scanner.
 
-Install the Python dependencies, pinned by hash:
+Run the checkout with [uv](https://docs.astral.sh/uv/) (`brew install
+uv`): `uv run` installs Python 3.13 and the dependencies listed in
+`pyproject.toml`, at the versions locked in `uv.lock`, into `.venv`, then
+runs the command. `uv run open-scansnap` is the command line,
+`uv run open-scansnap-app` the menu bar app.
+
+Or install the Python dependencies with pip, pinned by hash, and in the
+commands below replace `uv run open-scansnap` with
+`.venv/bin/python -m openscansnap`, and `uv run python` with
+`.venv/bin/python`:
 
 ```sh
 python3.13 -m venv .venv
 .venv/bin/pip install --require-hashes --only-binary :all: -r requirements.txt
 ```
+
+The built app takes its dependencies from `requirements.txt` (compiled
+from `requirements.in` with `pip-compile`), not from `uv.lock`. A new
+dependency goes in both `requirements.in` and `pyproject.toml`.
 
 ## Set up
 
@@ -118,7 +131,7 @@ number), the menu offers Scanner password… when the scanner refuses.
 From the command line, run:
 
 ```sh
-.venv/bin/python -m openscansnap setup
+uv run open-scansnap setup
 ```
 
 `--host` (the scanner's IP address), `--hostid` (in decimal, or in
@@ -138,7 +151,7 @@ Quit ScanSnap Home, including its menu bar item, or the scanner reports
 itself busy. Put the sheets in the feeder and run:
 
 ```sh
-.venv/bin/python -m openscansnap -v scan
+uv run open-scansnap -v scan
 ```
 
 `-v` says what happened to each side. `--out-dir` chooses another folder;
@@ -226,7 +239,7 @@ tesseract-lang`); missing data is reported before any paper moves.
 ## Tests
 
 ```sh
-.venv/bin/python -m unittest discover -s tests
+uv run python -m unittest discover -s tests
 ```
 
 `tests/fake_ix500.py` emulates the scanner's Wi-Fi firmware on localhost, so
