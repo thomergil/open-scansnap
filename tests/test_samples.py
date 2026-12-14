@@ -116,7 +116,9 @@ class SamplesTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             with mock.patch.object(pdf, "save_page", side_effect=save_with_tilt):
-                assembled = job.assemble(scan_sides(sample), directory, options)
+                assembled = job.assemble(
+                    dict(enumerate(scan_sides(sample), 1)), directory, options
+                )
             self.assertEqual(
                 [side_mode(side) for side in assembled.sides],
                 [side["mode"] for side in expected],
@@ -169,7 +171,9 @@ def record(sample: Path) -> None:
             f"in {EXPECTED} before recording."
         )
     with tempfile.TemporaryDirectory() as tmp:
-        assembled = job.assemble(sides, Path(tmp), config.default_options())
+        assembled = job.assemble(
+            dict(enumerate(sides, 1)), Path(tmp), config.default_options()
+        )
     result = [{"mode": side_mode(side)} for side in assembled.sides]
     for side, previous in zip(result, old):
         if "reads" in previous:

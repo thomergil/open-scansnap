@@ -5,6 +5,7 @@ docs/DEVELOPMENT.md. Its configuration lives in CONFIG_DIR, not in the build tre
 """
 
 import ipaddress
+import logging
 import os
 import plistlib
 import re
@@ -14,6 +15,8 @@ from pathlib import Path
 from xml.parsers.expat import ExpatError
 
 from . import bundle, files
+
+log = logging.getLogger(__name__)
 
 SCANIMAGE = bundle.SCANIMAGE
 CONFIG_DIR = Path.home() / ".config" / "open-scansnap" / "sane.d"
@@ -39,6 +42,7 @@ PASSWORD_LINE = re.compile(r"^option wifi-password\s+(\S+)\s*$", re.MULTILINE)
 SCANNER_LINE = re.compile(r"^# scanner\s+(\S+)\s*$", re.MULTILINE)
 PAGE_PATTERN = "page%04d.tif"
 EXIT_NO_DOCS = 7  # scanimage: the feeder is empty
+STDERR_TAIL = 20  # lines of scanimage stderr logged on failure
 # Every side in color and whole, backing included, at the scanner's 300 dpi:
 # sheet.py finds the sheet, pages.py drops blank sides and chooses how each
 # is stored.
@@ -252,6 +256,12 @@ def scan(out_dir: Path, device_name: str) -> list[Path]:
         raise
     # scanimage renames a side to its page name only once it is complete
     pages = sorted(out_dir.glob("page*.tif"))
+    log.info("scanimage exit status %d, %d sides", process.returncode, len(pages))
+    said = stderr.strip().splitlines()
+    if process.returncode not in (0, EXIT_NO_DOCS):
+        log.warning("scanimage said:\n%s", "\n".join(said[-STDERR_TAIL:]))
+    elif said:
+        log.debug("scanimage said:\n%s", "\n".join(said))
     if process.returncode == EXIT_NO_DOCS and not pages:
         raise ScanError("No paper in the scanner")
     if process.returncode in (0, EXIT_NO_DOCS):
@@ -265,7 +275,7 @@ def scan(out_dir: Path, device_name: str) -> list[Path]:
             raise Refused(REFUSED_MESSAGE)
         message = REFUSED_MESSAGE
     else:
-        last = stderr.strip().splitlines()[-1:] or ["no message"]
+        last = said[-1:] or ["no message"]
         message = f"Scanning failed: {last[0]}"
     if pages:
         raise ScanStopped(message, pages)

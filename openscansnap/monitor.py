@@ -401,6 +401,7 @@ class Monitor:
         self._device: Device | None = None  # the open scanner; its thread's own
         self._last: dict[str, int] | None = None  # its sensors' last reading
         self._device_name: str | None = None  # of the scanner last opened
+        self._why = "at start"  # reason for the next connection, for the log
         self._pdfs: queue.Queue[tuple[Callable[[job.Progress], Path], Future]] = (
             queue.Queue()
         )
@@ -426,6 +427,7 @@ class Monitor:
         self._maker.start()
 
     def request_scan(self) -> None:
+        log.info("scan asked for in the app")
         self._requested.set()
         self._wake.set()
 
@@ -474,6 +476,7 @@ class Monitor:
                     self._turn()
                 except Exception as e:  # shown, not lost with the thread
                     log.exception("watching the scanner failed")
+                    self._why = "after an error"
                     self._release()
                     self._disconnected(State.UNUSABLE, UNEXPECTED.format(error=e))
                     self._run_jobs()  # they fail: not connected
@@ -487,6 +490,7 @@ class Monitor:
         if self._requested.is_set():
             self._requested.clear()
             self._release()
+            self._why = "after the scan"
             self._run_scan()
             return
         if self._device is None:
@@ -496,17 +500,19 @@ class Monitor:
                 error = connection_error(e)
                 self._disconnected(error_state(error) if error else State.OFFLINE, "")
                 log.debug("scanner not available: %s", e)
+                self._why = "once it answered"
                 self._run_jobs()  # they fail: not connected
                 self._wait(self._retry)
                 return
             except sane.ScanError as e:
                 self._disconnected(error_state(e), str(e))
+                self._why = "once it answered"
                 self._run_jobs()
                 self._wait(self._retry)
                 return
             self._device_name = self._device.name
             via = via_of(self._device.name)
-            log.info("connected over %s", via)
+            log.info("connected over %s %s: %s", via, self._why, self._device.name)
             self._set(
                 via=via,
                 wifi=wifi_of(self._device) if via == Via.USB else None,
@@ -517,6 +523,7 @@ class Monitor:
             values = self._device.read((SCAN_BUTTON, PAPER))
         except saneapi.SaneError as e:
             log.info("scanner went away: %s", e)
+            self._why = "after it went away"
             self._release()
             self._disconnected(State.OFFLINE, "")
             return
@@ -529,6 +536,7 @@ class Monitor:
         device, self._device, self._last = self._device, None, None
         if device is not None:
             device.close()
+            log.debug("scanner closed")
 
     def _disconnected(self, state: State, message: str) -> None:
         self._set(state=state, message=message, via=None, wifi=None, identity=None)
@@ -563,6 +571,7 @@ class Monitor:
                 paper_loads=loads,
             )
         if last is not None and values[SCAN_BUTTON] and not last[SCAN_BUTTON]:
+            log.info("scan button pressed")
             self._requested.set()
 
     def _run_scan(self) -> None:

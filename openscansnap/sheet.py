@@ -86,7 +86,11 @@ def straighten_and_crop(image: Image.Image, dpi: int) -> Image.Image:
                 fillcolor=(round(level),) * len(image.getbands()),
             )
             gray = _gray(image)
+            log.debug("sheet: turned %.2f degrees; its edges again", angle)
             edges = find_edges(gray, dpi)
+    missing = [s for s in SIDES if edges[s] is None]
+    if missing:
+        log.info("sheet: no %s edge found, not cropped there", " or ".join(missing))
     height, width = gray.shape
     box = (
         _position(edges["left"], 0.0),
@@ -201,7 +205,7 @@ def _edge(
             columns.append(column)
     lines = len(range(0, view.shape[1], pixels(SAMPLE_MM, dpi)))
     if len(depths) < max(2, FOUND_SHARE * lines):
-        log.info(
+        log.debug(
             "sheet: %s edge not found (paper on %d of %d lines)",
             side,
             len(depths),
@@ -226,7 +230,7 @@ def _edge(
         scatter,
     )
     if scatter > pixels(EDGE_SCATTER_MM, dpi):
-        log.info("sheet: %s edge not found (its samples scatter)", side)
+        log.debug("sheet: %s edge not found (its samples scatter)", side)
         return None
     # back to the scan's coordinates; the tilt's sign follows the turn above
     position = {
@@ -237,7 +241,7 @@ def _edge(
     }[side]
     across_scan = gray.shape[0] if side in ("top", "bottom") else gray.shape[1]
     if not 0 <= position <= across_scan:
-        log.info("sheet: %s edge fitted outside the scan", side)
+        log.debug("sheet: %s edge fitted outside the scan", side)
         return None
     tilt = (
         float(np.arctan(slope)) * {"top": -1, "bottom": 1, "left": 1, "right": -1}[side]
