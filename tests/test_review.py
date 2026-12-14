@@ -4,14 +4,17 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
 import numpy as np
 import pypdfium2
+import test_sheet
 from PIL import Image, ImageDraw
 
 from openscansnap import config, files, job, pages, pdf, review, sane, showthrough
@@ -36,7 +39,7 @@ def mark(scan: review.Scan, number: int) -> Image.Image:
     with Image.open(path) as image:
         marked = image.convert("RGB")
     ImageDraw.Draw(marked).rectangle(MARK, fill="black")
-    marked.save(path)
+    marked.save(path, dpi=(DPI, DPI))
     return marked
 
 
@@ -491,33 +494,77 @@ def write_pdf(pages, path, options):
 
 
 @unittest.skipUnless(shutil.which(pages.TESSERACT), "needs Tesseract")
-class PreviewTest(StoredScan):
-    def test_a_side_is_made_as_chosen_once_then_shown_again(self):
+class PageTest(StoredScan):
+    """Tests that the Store makes each page from its recipe exactly once."""
+
+    def test_a_page_is_made_once_however_often_it_is_asked_for(self):
         kept = self.keep()  # the second side was left out as blank
-        made = self.store.preview(kept, 2, ScanMode.GRAY)
-        self.assertEqual(made.parent, kept.folder / review.PREVIEWS)
-        with Image.open(made) as page:
-            self.assertEqual(page.mode, "L")  # stored as gray, though blank
-        with mock.patch.object(job, "assemble") as assembled:
-            self.assertEqual(self.store.preview(kept, 2, ScanMode.GRAY), made)
-        assembled.assert_not_called()
-        self.assertEqual(self.store.latest().page(2), None)  # the PDF's are untouched
-        # another version makes pages otherwise: its preview is not shown
-        with mock.patch.object(review, "__version__", "0.0.1"):
-            self.assertIsNone(kept.preview(2, ScanMode.GRAY))
+        recipe = kept.scan_recipes[1].stored_as(ScanMode.GRAY)
+        asking = 8
+        ready = threading.Barrier(asking)
 
-    def test_a_preview_that_is_a_link_is_not_shown(self):
+        def ask(_):
+            ready.wait(10)
+            return self.store.page(kept, 2, recipe)
+
+        with (
+            mock.patch.object(job, "store_side", wraps=job.store_side) as stored,
+            ThreadPoolExecutor(asking) as askers,
+        ):
+            futures = list(askers.map(ask, range(asking)))
+            results = {future.result(10) for future in futures}
+            again = self.store.page(kept, 2, recipe)
+            self.assertTrue(again.done())  # Already stored; no new job.
+            results.add(again.result())
+        self.assertEqual(stored.call_count, 1)
+        self.assertEqual(len(results), 1)
+        (made,) = results
+        self.assertEqual(made.mode, pages.Mode.GRAY)  # Forced mode, even if blank.
+        self.assertEqual(made.recipe, recipe)
+        with Image.open(made.page) as page:
+            self.assertEqual(page.mode, "L")
+        self.assertTrue(review.page_thumbnail_path(kept.folder, 2, recipe).is_file())
+        self.assertIsNone(self.store.latest().page(2))  # PDF pages untouched.
+
+    def test_a_page_cancelled_before_it_began_is_made_when_asked_again(self):
         kept = self.keep()
-        made = self.store.preview(kept, 2, ScanMode.GRAY)
-        elsewhere = self.tmp / "elsewhere.png"
-        made.rename(elsewhere)
-        made.symlink_to(elsewhere)
-        self.assertIsNone(kept.preview(2, ScanMode.GRAY))
+        gate = threading.Event()
+        store_side = job.store_side
 
-    def test_the_last_sheets_lone_side_is_made(self):
+        def held(*args):
+            gate.wait(10)
+            return store_side(*args)
+
+        with mock.patch.object(job, "store_side", side_effect=held) as stored:
+            gray = kept.scan_recipes[0].stored_as(ScanMode.GRAY)
+            first = self.store.page(kept, 1, gray)
+            recipe = kept.scan_recipes[1].stored_as(ScanMode.GRAY)
+            waiting = self.store.page(kept, 2, recipe)
+            self.assertTrue(waiting.cancel())
+            asked_again = self.store.page(kept, 2, recipe)
+            self.assertIsNot(asked_again, waiting)
+            gate.set()
+            first.result(10)
+            self.assertIsNotNone(asked_again.result(10).page)
+        self.assertEqual(stored.call_count, 2)
+
+    def test_the_last_sheets_lone_side_is_made_from_itself(self):
         kept = self.keep(sides=3)
-        with Image.open(self.store.preview(kept, 3, ScanMode.BLACK_AND_WHITE)) as page:
+        marked = mark(kept, 3)
+        recipe = kept.scan_recipes[2].stored_as(ScanMode.BLACK_AND_WHITE)
+        with mock.patch.object(showthrough, "find_paint") as measured:
+            made = self.store.page(kept, 3, recipe).result(10)
+        measured.assert_not_called()  # No other side to show through.
+        with Image.open(made.page) as page:
             self.assertEqual(page.mode, "1")
+        self.assertMarkIn(made.page, marked)
+
+    def test_a_later_sheets_back_is_made_from_itself(self):
+        kept = self.keep(sides=4)
+        marked = mark(kept, 4)
+        recipe = kept.scan_recipes[3].stored_as(ScanMode.BLACK_AND_WHITE)
+        made = self.store.page(kept, 4, recipe).result(10)
+        self.assertMarkIn(made.page, marked)
 
     def assertMarkIn(self, page_path: Path, marked: Image.Image):
         """The page at page_path is the side marked (mark()), not another."""
@@ -528,42 +575,73 @@ class PreviewTest(StoredScan):
         self.assertTrue(ink[top + 20 : bottom - 20, left + 20 : right - 20].all())
         self.assertFalse(ink[:, right + 20 :].any())
 
-    def test_each_choice_has_its_own_preview(self):
-        kept = self.keep()
-        marked = mark(kept, 2)
-        gray = self.store.preview(kept, 2, ScanMode.GRAY)
-        lineart = self.store.preview(kept, 2, ScanMode.BLACK_AND_WHITE)
-        self.assertNotEqual(gray, lineart)
-        with Image.open(lineart) as page:
-            self.assertEqual(page.mode, "1")
-        self.assertMarkIn(lineart, marked)
 
-    def test_a_later_sheets_back_is_made_from_itself(self):
-        kept = self.keep(sides=4)  # side 4, the second sheet's back, left out
-        marked = mark(kept, 4)
-        made = self.store.preview(kept, 4, ScanMode.BLACK_AND_WHITE)
-        with Image.open(made) as page:
-            self.assertEqual(page.mode, "1")
-        self.assertMarkIn(made, marked)
+@unittest.skipUnless(shutil.which(pages.TESSERACT), "needs Tesseract")
+class ReplayTest(unittest.TestCase):
+    """Tests on a realistic scan of one sheet (built as in test_sheet), stored
+    once per class. Each test works on its own copy."""
 
-    def test_a_preview_is_made_with_its_sheets_other_side(self):
-        # as a remake makes it: the two sides cleaned of each other together
-        kept = self.keep(sides=4)
-        assemble = job.assemble
-        with mock.patch.object(job, "assemble", side_effect=assemble) as made:
-            self.store.preview(kept, 4, ScanMode.GRAY)
-        sides, _pages_dir, _options, _progress, choices = made.call_args.args
-        self.assertEqual(sides, {3: kept.side_image(3), 4: kept.side_image(4)})
-        self.assertEqual(choices, {3: job.LEAVE_OUT, 4: ScanMode.GRAY})
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        made = Path(tmp.name)
+        sides = []
+        for number, image in enumerate(
+            (
+                test_sheet.scan(test_sheet.page(False), 1.0),
+                test_sheet.scan(test_sheet.page(False), -1.0, seed=1),
+            ),
+            1,
+        ):
+            path = made / f"page{number:04d}.tif"
+            image.save(path, dpi=(DPI, DPI))
+            sides.append(path)
+        options = replace(config.default_options(), language="eng", searchable=False)
+        (made / "pages").mkdir()
+        assembled = job.assemble(
+            dict(enumerate(sides, 1)), made / "pages", options, model=IX500
+        )
+        pdf_path = made / "scan_1.pdf"
+        pdf_path.write_bytes(b"pdf")
+        batch = job.Batch("scan_1", made, sides, None, IX500)
+        cls.kept = review.Store(made / "review").keep(
+            pdf_path, assembled, batch, options
+        )
 
-    def test_previews_through_a_link_are_refused(self):
-        kept = self.keep()
-        elsewhere = self.tmp / "elsewhere"
-        elsewhere.mkdir()
-        (kept.folder / review.PREVIEWS).symlink_to(elsewhere)
-        with self.assertRaisesRegex(sane.ScanError, "is a link"):
-            self.store.preview(kept, 2, ScanMode.GRAY)
-        self.assertEqual(list(elsewhere.iterdir()), [])
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = review.Store(Path(tmp.name))
+        folder = Path(tmp.name) / self.kept.name
+        shutil.copytree(self.kept.folder, folder)
+        self.scan = review.read(folder)
+
+    def test_a_page_made_in_review_is_the_page_the_scan_made(self):
+        for number, recipe in enumerate(self.scan.scan_recipes, 1):
+            with self.subTest(side=number):
+                scanned = self.scan.sides[number - 1].page
+                with Image.open(scanned) as image:
+                    expected = np.asarray(image).copy()
+                review.page_result_path(self.scan.folder, number, recipe).unlink()
+                scanned.unlink()
+                made = self.store.page(self.scan, number, recipe).result(60)
+                self.assertEqual(made.mode, self.scan.sides[number - 1].mode)
+                with Image.open(made.page) as image:
+                    self.assertTrue(np.array_equal(np.asarray(image), expected))
+
+    def test_a_missing_paint_is_measured_once_and_kept(self):
+        shutil.rmtree(self.scan.folder / review.PAINT)
+        (self.scan.folder / review.PAINT).mkdir()
+        recipe = self.scan.scan_recipes[0]
+        find_paint = showthrough.find_paint
+        with mock.patch.object(
+            showthrough, "find_paint", side_effect=find_paint
+        ) as measured:
+            for mode in (ScanMode.GRAY, ScanMode.COLOR):  # Both remove show-through.
+                self.store.page(self.scan, 1, recipe.stored_as(mode)).result(60)
+        self.assertEqual(measured.call_count, 1)
+        self.assertEqual(len(list((self.scan.folder / review.PAINT).iterdir())), 1)
 
 
 class RealPdfTest(StoredScan):

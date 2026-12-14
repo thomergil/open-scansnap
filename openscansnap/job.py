@@ -112,6 +112,14 @@ class Recipe:
         """Hash of the recipe; equal recipes produce the same page and key."""
         return key_of(self.record())
 
+    def stored_as(self, mode: ScanMode) -> "Recipe":
+        """Return this recipe stored in mode, with blank removal off.
+
+        A side given a mode in review is never dropped as blank."""
+        return replace(
+            self, options=replace(self.options, mode=mode, remove_blank=False)
+        )
+
 
 @dataclass(frozen=True)
 class SheetSide:
@@ -402,10 +410,8 @@ def assemble(
             choices,
             model,
         )
-        attempted = (
-            len(sheet_sides) == SIDES_PER_SHEET
-            and options.show_through != ShowThrough.KEEP
-        )
+        paired = len(sheet_sides) == SIDES_PER_SHEET
+        attempted = removes_show_through(options, paired)
         for number, one in zip(numbers, measured):
             if attempted:
                 paints[number] = (
@@ -438,6 +444,14 @@ def pdf_languages(told: list[str | None]) -> str:
         if language is not None:
             found.update(dict.fromkeys(language.split(LANGUAGE_SEPARATOR)))
     return LANGUAGE_SEPARATOR.join(found) or languages.FALLBACK
+
+
+def removes_show_through(options: Options, paired: bool) -> bool:
+    """Whether show-through removal applies to a side.
+
+    True when options remove show-through and the sheet has both sides
+    (paired), since removal is measured from the other side."""
+    return paired and options.in_effect().show_through != ShowThrough.KEEP
 
 
 def side_options(settings: Options, choice: Choice | None) -> Options:
@@ -548,7 +562,7 @@ def measure_sheet(
             crops.append(crop)
     # Measure show-through from the uncleaned images of both sides.
     paints: list[showthrough.Paint | None] = [None] * len(images)
-    if len(images) == SIDES_PER_SHEET and options.show_through != ShowThrough.KEEP:
+    if removes_show_through(options, len(images) == SIDES_PER_SHEET):
         front, back = images
         paints = [
             showthrough.find_paint(front, back, dpi),

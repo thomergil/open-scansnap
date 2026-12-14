@@ -16,7 +16,7 @@ window any time.
 """
 
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from dataclasses import dataclass, replace
 
 import objc
@@ -155,10 +155,10 @@ CHECK_SECONDS = (
 
 @dataclass(frozen=True)
 class Preview:
-    """A changed side's page being made for the window (review.Store.preview)."""
+    """A preview page being built for a changed side (review.Store.page)."""
 
     side: int  # its number
-    made: Future  # the page's file, once made
+    made: Future  # resolves to a job.SideResult
     # whether it writes the status line when done: it began with no update
     # running, and none has begun since
     reports: bool
@@ -181,8 +181,6 @@ class ReviewWindow(NSObject):
         # shown again
         self.closed = True
         self.progress: tuple[int, int] | None = None  # the update's: sheet, of sheets
-        # pages made as a changed choice would store them, one at a time
-        self.previews = ThreadPoolExecutor(1, thread_name_prefix="preview")
         self.previewing: Preview | None = None  # for the side shown
         self.preview_timer = None
         self.timer = None
@@ -549,8 +547,9 @@ class ReviewWindow(NSObject):
     def show_page(self, side: job.SideResult) -> None:
         """Show the side as the PDF has it or, when its choice was changed,
         as that choice would store it, also while an update stores the
-        change. A side changed to a mode is made on the preview thread, with
-        a spinner over the page until it is ready."""
+        change. A side changed to a mode is made on the store's page thread;
+        until it is ready, the side shows as the PDF has it, under a
+        spinner."""
         self.drop_preview()
         if side.number not in self.pending:
             self.show_image(
@@ -563,10 +562,14 @@ class ReviewWindow(NSObject):
             self.show_image(self.scan.side_image(side.number))
             self.show_status(TEXT["previewed_out"])
             return
+        recipe = self.scan.scan_recipes[side.number - 1].stored_as(choice)
         self.previewing = Preview(
             side.number,
-            self.previews.submit(self.store.preview, self.scan, side.number, choice),
+            self.store.page(self.scan, side.number, recipe),
             reports=self.updating is None,
+        )
+        self.show_image(
+            self.scan.page(side.number) or self.scan.side_image(side.number)
         )
         self.preview_spinner.startAnimation_(None)
         self.show_status(TEXT["previewing"])
@@ -602,7 +605,8 @@ class ReviewWindow(NSObject):
             self.show_image(self.scan.side_image(done.side))
             report = TEXT["preview_failed"].format(error=job.describe(error))
         else:
-            self.show_image(done.made.result())
+            made = done.made.result()
+            self.show_image(made.page or self.scan.side_image(done.side))
             report = TEXT["previewed"]
         if done.reports:
             self.status.setStringValue_(report)

@@ -90,6 +90,17 @@ class RecipeRecordTest(unittest.TestCase):
         self.assertEqual(again, recipe)
         self.assertEqual(again.key, recipe.key)
 
+    def test_stored_as_a_mode_is_what_a_side_given_that_mode_gets(self):
+        settings = config.default_options()
+        recipe = job.Recipe(None, 0.01, 90, settings, "eng")
+        for mode in ScanMode:
+            with self.subTest(mode=mode):
+                stored = recipe.stored_as(mode)
+                self.assertEqual(stored.options, job.side_options(settings, mode))
+                self.assertEqual(stored.crop, recipe.crop)
+                self.assertEqual(stored.tilt, recipe.tilt)
+                self.assertEqual(stored.turn, recipe.turn)
+
 
 @unittest.skipUnless(shutil.which(pages.TESSERACT), "needs Tesseract")
 class AssembleTest(unittest.TestCase):

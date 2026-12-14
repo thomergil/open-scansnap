@@ -5,7 +5,7 @@ import shutil
 import tempfile
 import threading
 import unittest
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -66,20 +66,31 @@ class ReviewWindowTest(Offscreen):
         self.window.window.setAlphaValue_(0.0)
         self.window.show(self.scan, True)
         self.addCleanup(self.window.window.orderOut_, None)
-        # a change's preview is made by a fake, at once and gated by the test
-        # that wants to: no real page work races the test's end
+        # Changed pages are made by a fake (self.preview) on the test's own
+        # page thread, optionally held by preview_gate, so no real page work
+        # outlives the test.
         self.made = self.scan.thumbnail(2)  # a file no page of the PDF is
         self.preview_gate = threading.Event()
         self.preview_gate.set()
 
-        def preview(scan, number, choice):
+        def make(scan, number, recipe):
             self.preview_gate.wait(10)
-            return self.made
+            return job.SideResult(number, pages.Mode.GRAY, "gray", self.made, recipe)
 
-        patcher = mock.patch.object(self.store, "preview", side_effect=preview)
-        self.preview = patcher.start()
+        self.preview = mock.Mock(side_effect=make)
+        page_thread = ThreadPoolExecutor(1)
+        self.addCleanup(page_thread.shutdown, wait=True)
+        patcher = mock.patch.object(
+            self.store,
+            "page",
+            side_effect=lambda *asked: page_thread.submit(self.preview, *asked),
+        )
+        patcher.start()
         self.addCleanup(patcher.stop)
-        self.addCleanup(self.window.previews.shutdown, wait=True)
+
+    def gray(self, number: int) -> job.Recipe:
+        """Return side number's recipe stored as gray."""
+        return self.scan.scan_recipes[number - 1].stored_as(ScanMode.GRAY)
 
     def select(self, *rows):
         from AppKit import NSMutableIndexSet
@@ -125,9 +136,11 @@ class ReviewWindowTest(Offscreen):
 
     def test_a_change_is_previewed_with_a_spinner_meanwhile(self):
         self.preview_gate.clear()  # being made
-        self.select(0)
+        self.select(1)  # Side 2, so another row's page must not stay in view.
         with mock.patch.object(self.window, "show_image") as shown:
             self.choose(ScanMode.GRAY)
+            # Meanwhile the PDF's current page is shown under the spinner.
+            shown.assert_called_once_with(self.scan.page(2))
             self.assertIsNotNone(self.window.preview_timer)  # spinning until made
             self.assertEqual(
                 self.window.status.stringValue(), "Making the page as you chose it…"
@@ -137,7 +150,7 @@ class ReviewWindowTest(Offscreen):
             self.preview_gate.set()
             self.window.previewing.made.result()
             self.window.previewCheck_(None)
-        self.assertEqual(self.preview.call_args.args, (self.scan, 1, ScanMode.GRAY))
+        self.assertEqual(self.preview.call_args.args, (self.scan, 2, self.gray(2)))
         shown.assert_called_with(self.made)
         self.assertEqual(
             self.window.status.stringValue(),
@@ -195,10 +208,14 @@ class ReviewWindowTest(Offscreen):
             self.window.previewCheck_(None)
             self.select(2)  # no change on it, and blank: shown as scanned
         self.assertEqual(self.preview.call_count, 2)
-        self.assertEqual(self.preview.call_args.args, (self.scan, 1, ScanMode.GRAY))
+        self.assertEqual(self.preview.call_args.args, (self.scan, 1, self.gray(1)))
         self.assertEqual(
             shown.call_args_list,
-            [mock.call(self.made), mock.call(self.scan.side_image(3))],
+            [
+                mock.call(self.scan.page(1)),  # While the change is being made.
+                mock.call(self.made),
+                mock.call(self.scan.side_image(3)),
+            ],
         )
         self.assertEqual(self.window.status.stringValue(), "Updating the PDF…")
 
