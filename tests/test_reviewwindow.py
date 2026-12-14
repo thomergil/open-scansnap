@@ -17,6 +17,8 @@ from openscansnap.monitor import Snapshot
 from openscansnap.options import ScanMode
 
 APPKIT = importlib.util.find_spec("AppKit") is not None
+if APPKIT:
+    from openscansnap.reviewwindow import LEAVE_OUT
 
 
 class PdfThread:
@@ -229,7 +231,7 @@ class ReviewWindowTest(Offscreen):
 
     def test_a_page_left_out_is_previewed_as_scanned(self):
         self.select(0)
-        self.choose(job.LEAVE_OUT)
+        self.choose(LEAVE_OUT)
         self.preview.assert_not_called()
         self.assertIn("left out", self.window.status.stringValue())
 
@@ -369,7 +371,7 @@ class ReviewWindowTest(Offscreen):
 
     def test_differing_choices_show_as_mixed(self):
         self.select(0)
-        self.choose(job.LEAVE_OUT)
+        self.choose(LEAVE_OUT)
         self.select(0, 1)
         self.assertEqual(self.window.choice.titleOfSelectedItem(), "Mixed")
 
@@ -388,7 +390,7 @@ class ReviewWindowTest(Offscreen):
 
     def test_update_remakes_the_pdf_with_every_choice(self):
         self.select(0)
-        self.choose(job.LEAVE_OUT)
+        self.choose(LEAVE_OUT)
         self.select(2)
         self.choose(ScanMode.COLOR)
         _, recipes, in_pdf, _ = self.update(lambda scan, *_: scan.pdf)
@@ -412,7 +414,7 @@ class ReviewWindowTest(Offscreen):
 
     def test_every_page_left_out_is_refused_before_any_work(self):
         self.select(0, 1)
-        self.choose(job.LEAVE_OUT)
+        self.choose(LEAVE_OUT)
         self.window.updatePdf_(None)
         self.assertEqual(self.pdf_thread.queued, [])
         self.assertIn("at least one page", self.window.status.stringValue())

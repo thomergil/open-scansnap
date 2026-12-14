@@ -96,7 +96,9 @@ class RecipeRecordTest(unittest.TestCase):
         for mode in ScanMode:
             with self.subTest(mode=mode):
                 stored = recipe.stored_as(mode)
-                self.assertEqual(stored.options, job.side_options(settings, mode))
+                self.assertEqual(
+                    stored.options, replace(settings, mode=mode, remove_blank=False)
+                )
                 self.assertEqual(stored.crop, recipe.crop)
                 self.assertEqual(stored.tilt, recipe.tilt)
                 self.assertEqual(stored.turn, recipe.turn)
@@ -148,7 +150,7 @@ class AssembleTest(unittest.TestCase):
     def test_sheets_are_cropped_to_their_edges(self):
         self.assertSizes(self.assemble(), [n / DPI for n in LETTER])
 
-    def measured(self, mode=ScanMode.AUTO, choices=None, show_through=None):
+    def measured(self, mode=ScanMode.AUTO, show_through=None):
         """The sides pages.text_tilt measured, and the sides show-through
         returned."""
         cleaned = []
@@ -172,7 +174,7 @@ class AssembleTest(unittest.TestCase):
             mock.patch.object(showthrough, "find_paint", return_value=FakePaint()),
             mock.patch.object(pages, "text_tilt", return_value=None) as measured,
         ):
-            job.assemble(self.sides, pages_dir, options, None, choices, model=IX500)
+            job.assemble(self.sides, pages_dir, options, model=IX500)
         return [c.args[0] for c in measured.call_args_list], cleaned
 
     def test_text_straightens_each_side_measured_without_show_through(self):
@@ -183,12 +185,10 @@ class AssembleTest(unittest.TestCase):
             self.assertIs(got, side)  # measured as show-through left it
 
     def test_a_photos_tilt_is_measured(self):
-        # every side's tilt is measured whenever the scan crops, whatever
-        # its own mode or choice: a photo's recipe carries a tilt its own
-        # page does not use
+        # When the scan crops, every side's tilt is measured regardless of
+        # mode. A photo page does not use the tilt, but its recipe keeps it
+        # so review can level the side if it is re-stored in another mode.
         measured, _ = self.measured(ScanMode.PHOTO)
-        self.assertEqual(len(measured), 2)
-        measured, _ = self.measured(choices={2: ScanMode.PHOTO})
         self.assertEqual(len(measured), 2)
 
     def test_a_photo_is_stored_unlevelled_its_recipe_keeping_the_tilt(self):
@@ -212,9 +212,9 @@ class AssembleTest(unittest.TestCase):
         self.assertEqual(front.scanned.size, cropped.size)  # Not rotated or cut.
         self.assertIsNotNone(front_recipe.tilt)  # Used by review's other modes.
 
-    def test_as_scanned_turns_no_side_whatever_its_choice(self):
+    def test_as_scanned_turns_no_side(self):
         # the whole scan, backing and all: what Leptonica misreads
-        measured, _ = self.measured(ScanMode.AS_SCANNED, {1: ScanMode.COLOR})
+        measured, _ = self.measured(ScanMode.AS_SCANNED)
         self.assertEqual(measured, [])
 
     def test_show_through_kept_cleans_nothing(self):
@@ -416,37 +416,6 @@ class AssembleTest(unittest.TestCase):
         self.assertEqual(read_in, ["nld", "deu+eng"])
         # every language read, in the order they came
         self.assertEqual(write.call_args.args[2].language, "nld+deu+eng")
-
-    def test_a_sides_choice_overrides_the_scans_mode(self):
-        options = replace(config.default_options(), language="eng", searchable=False)
-        assembled = job.assemble(
-            self.sides,
-            self.tmp,
-            options,
-            choices={1: ScanMode.COLOR, 2: job.LEAVE_OUT},
-            model=IX500,
-        )
-        front, back = assembled.sides
-        self.assertEqual(front.mode, pages.Mode.COLOR)
-        self.assertEqual(
-            (back.mode, back.method, back.page), (None, job.LEFT_OUT, None)
-        )
-        self.assertEqual(assembled.pages, [front])
-
-    def test_a_blank_side_given_a_mode_is_kept(self):
-        blank = self.tmp / "blank.tif"
-        Image.new("RGB", (2550, 3300), "white").save(blank, dpi=(DPI, DPI))
-        options = replace(config.default_options(), language="eng")
-        dropped = job.assemble({1: blank}, self.tmp, options, model=IX500).sides[0]
-        self.assertEqual(dropped.method, job.BLANK)
-        kept = job.assemble(
-            {1: blank},
-            self.tmp,
-            options,
-            choices={1: ScanMode.GRAY},
-            model=IX500,
-        )
-        self.assertEqual(kept.sides[0].mode, pages.Mode.GRAY)
 
     def test_each_sheet_is_told_as_it_is_begun(self):
         told = []

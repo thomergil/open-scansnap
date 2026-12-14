@@ -1,18 +1,19 @@
-"""The review window: every page of the latest scan, how each is stored, and
-a way to store some of them another way and update the PDF
-(review.Store.make_pdf).
+"""The review window, which shows the pages of the latest scan and lets the
+user change how pages are stored and update the PDF (review.Store.make_pdf).
 
-The pages are listed on the left, as thumbnails, with how each is stored;
-shift-click and command-click select several. The large preview shows the
-page as the PDF has it now, or as a change would store it. "Store as"
-applies to every selected page; the list marks a change until Update PDF
-makes it, on the PDF thread (Monitor.queue_pdf). A page left out as blank
-is listed too, and can be brought back. A choice changes how the page is
-stored; cropping, show-through and the sheet's turn follow the scan's
-settings, as the sheet's two sides share them. The window opens after each
-scan while the review_after_scan setting is on: its checkbox here, and the
-menu's AFTER_SCAN_MENU_TITLE, both set it. The menu's MENU_TITLE opens the
-window any time.
+The left list shows a thumbnail and storage mode for each page, including
+pages left out as blank, which can be brought back. Shift-click and
+Command-click select several pages. The preview shows the page as it is in
+the PDF, or as the pending change would store it. "Store as" applies to all
+selected pages; changes stay marked until Update PDF applies them on the
+PDF thread (Monitor.queue_pdf).
+
+The review state is a recipe per side (job.Recipe) plus the ordered list of
+sides in the PDF. A change only alters how a page is stored, so
+review.Store.page builds each page once from the scan's measurements, and
+Update PDF reuses those pages. The window opens after each scan while the
+review_after_scan setting is on; both the checkbox here and the menu item
+AFTER_SCAN_MENU_TITLE control it.
 """
 
 import bisect
@@ -121,14 +122,16 @@ STORED = {
     pages.Mode.GRAY: "Gray",
     pages.Mode.COLOR: "Color",
 }
-# The Store as choices: a page's mode, or leaving it out (job.Choice)
+# Options in the "Store as" popup.
+LEAVE_OUT = "leave-out"
+Choice = ScanMode | str
 CHOICES = {
     ScanMode.AUTO: "Automatic",
     ScanMode.BLACK_AND_WHITE: "Black and white",
     ScanMode.GRAY: "Gray",
     ScanMode.COLOR: "Color",
     ScanMode.PHOTO: "Photo",
-    job.LEAVE_OUT: "Leave out",
+    LEAVE_OUT: "Leave out",
 }
 AS_SCANNED_TITLE = "As scanned"  # offered only when the scan was made so
 # The popup's two states, never chosen: several pages chosen differently,
@@ -414,7 +417,7 @@ class ReviewWindow(NSObject):
         return self.scan is not None and bool(self.changes())
 
     @objc.python_method
-    def change(self, number: int) -> job.Choice | None:
+    def change(self, number: int) -> Choice | None:
         """Return the pending change for a side: its new mode, LEAVE_OUT,
         or None if unchanged."""
         side = self.scan.sides[number - 1]
@@ -423,10 +426,10 @@ class ReviewWindow(NSObject):
             self.recipes[number - 1] == side.recipe
         ):
             return None
-        return self.recipes[number - 1].options.mode if now_in else job.LEAVE_OUT
+        return self.recipes[number - 1].options.mode if now_in else LEAVE_OUT
 
     @objc.python_method
-    def changes(self) -> dict[int, job.Choice]:
+    def changes(self) -> dict[int, Choice]:
         """Return pending changes by side number."""
         if self.scan is None:
             return {}
@@ -457,7 +460,7 @@ class ReviewWindow(NSObject):
         if self.scan.options.mode == ScanMode.AS_SCANNED:
             offered = {ScanMode.AS_SCANNED: AS_SCANNED_TITLE, **offered}
         for value, title in offered.items():
-            if value == job.LEAVE_OUT:
+            if value == LEAVE_OUT:
                 menu.addItem_(NSMenuItem.separatorItem())
             item = menu.addItemWithTitle_action_keyEquivalent_(title, None, "")
             item.setRepresentedObject_(str(value))
@@ -524,7 +527,7 @@ class ReviewWindow(NSObject):
         return TEXT["by_choice_heading"]
 
     @objc.python_method
-    def choice_title(self, choice: job.Choice) -> str:
+    def choice_title(self, choice: Choice) -> str:
         return CHOICES.get(choice, AS_SCANNED_TITLE)
 
     @objc.python_method
@@ -543,7 +546,7 @@ class ReviewWindow(NSObject):
         LEAVE_OUT if left out by the user, or OUT if left out as blank."""
         if side.number in self.in_pdf:
             return str(self.recipes[side.number - 1].options.mode)
-        return OUT if side.page is None else str(job.LEAVE_OUT)
+        return OUT if side.page is None else str(LEAVE_OUT)
 
     @objc.python_method
     def show_selection(self) -> None:
@@ -593,7 +596,7 @@ class ReviewWindow(NSObject):
             self.show_image(self.scan.page(number) or self.scan.side_image(number))
             self.show_status(TEXT["shown"])
             return
-        if change == job.LEAVE_OUT:
+        if change == LEAVE_OUT:
             self.show_image(self.scan.side_image(number))
             self.show_status(TEXT["previewed_out"])
             return
@@ -689,7 +692,7 @@ class ReviewWindow(NSObject):
         blank.
         """
         side = self.scan.sides[number - 1]
-        if value == job.LEAVE_OUT:
+        if value == LEAVE_OUT:
             recipe = side.recipe
             if number in self.in_pdf:
                 self.in_pdf.remove(number)
@@ -707,7 +710,7 @@ class ReviewWindow(NSObject):
             if replaced is not None:
                 replaced.cancel()  # a started build still finishes
             self.recipes[number - 1] = recipe
-        if self.change(number) in (None, job.LEAVE_OUT):
+        if self.change(number) in (None, LEAVE_OUT):
             return
         made = self.making.get(number)
         # Retry after a failure, e.g. a disk that was full.

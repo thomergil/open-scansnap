@@ -30,20 +30,12 @@ OUTPUT_MODE = 0o644
 SIDES_PREFIX = "openscansnap-sides-"
 SIDES_PER_SHEET = 2  # sane.SCAN_OPTIONS scans both sides of every sheet
 FULL_TURN = 360  # degrees
-# SideResult.method of a side not stored: dropped as blank, or left out
-# because its choice was LEAVE_OUT
-BLANK, LEFT_OUT = "blank", "left out"
-# A paint's PNG: mostly transparent, so even this compresses it well under
-# 0.2 s; zlib's level, 0-9 (review.py's PNG_COMPRESSION, the same tradeoff)
+BLANK = "blank"  # SideResult.method for a side dropped as blank
+# zlib level (0-9) for paint PNGs, which are mostly transparent. A letter
+# side with 2% painted saves in 0.05 s at 46 kB. Same tradeoff as review.py.
 PNG_COMPRESSION = 6
 
 log = logging.getLogger(__name__)
-
-
-# A side's own choice, instead of the scan's mode: a ScanMode, or LEAVE_OUT
-# (its result's method is then LEFT_OUT)
-LEAVE_OUT = "leave-out"
-Choice = ScanMode | str
 
 
 def key_of(value) -> str:
@@ -167,13 +159,13 @@ class SheetSide:
 
 @dataclass(frozen=True)
 class SideResult:
-    """What became of one side."""
+    """The page a recipe produced for one side, or None when it is blank."""
 
     number: int  # its place in the scan, from 1
-    mode: pages.Mode | None  # how its page is stored; None: left out
-    method: str  # why: how it was read, "blank", or "left out"
-    page: Path | None  # its page, as the PDF stores it; None: left out
-    recipe: Recipe  # what made it
+    mode: pages.Mode | None  # None when blank
+    method: str  # how the mode was chosen, or BLANK
+    page: Path | None  # None when blank
+    recipe: Recipe
 
 
 @dataclass(frozen=True)
@@ -374,21 +366,17 @@ def assemble(
     pages_dir: Path,
     options: Options,
     progress: Progress | None = None,
-    choices: Mapping[int, Choice] | None = None,
     *,
     model: sane.Model,
 ) -> Assembled:
-    """Prepare each side into pages_dir, dropping the blank ones. sides maps
-    each side's number in the scan to its image; they come front, back,
-    front, back (duplex); each sheet's two sides are cropped, cleaned of
-    each other's show-through and turned upright together, as far as
-    options ask. Each page goes to pages_dir as soon as it is ready, so a
-    long batch does not pile up in memory. choices maps a side's number to
-    its own choice: stored in that ScanMode (and kept though blank), or
-    LEAVE_OUT. model is the scanner's, which decides how the sheet is
-    found."""
-    choices = choices or {}
-    settings, options = options, options.in_effect()  # per side: its own mode's
+    """Prepare each side as a page in pages_dir, dropping blank ones.
+
+    sides maps each side's number in the scan to its image; they alternate
+    front and back. Both sides of a sheet are processed together for
+    cropping, show-through removal and orientation; model is the scanner's,
+    which decides how the sheet is found. Each page is written as soon as it
+    is ready to keep memory use low."""
+    settings, options = options, options.in_effect()
     results, paints = [], {}
     installed = (
         set(pages.installed_languages()) if options.automatic_language else set()
@@ -408,7 +396,6 @@ def assemble(
             dpi,
             settings,
             installed,
-            choices,
             model,
         )
         paired = len(sheet_sides) == SIDES_PER_SHEET
@@ -420,10 +407,6 @@ def assemble(
                     if one.paint is None
                     else save_paint(one.paint, pages_dir, number)
                 )
-            if choices.get(number) == LEAVE_OUT:
-                log.info("side %d: left out, as chosen", number)
-                results.append(SideResult(number, None, LEFT_OUT, None, one.recipe))
-                continue
             with logs.for_side(number):
                 result = store_side(one.side, one.recipe, dpi, pages_dir, number)
             results.append(result)
@@ -453,14 +436,6 @@ def removes_show_through(options: Options, paired: bool) -> bool:
     True when options remove show-through and the sheet has both sides
     (paired), since removal is measured from the other side."""
     return paired and options.in_effect().show_through != ShowThrough.KEEP
-
-
-def side_options(settings: Options, choice: Choice | None) -> Options:
-    """The options a side is stored with: the scan's, or its own choice's
-    mode (a side given a mode is kept though blank)."""
-    if choice is None or choice == LEAVE_OUT:
-        return settings
-    return replace(settings, mode=ScanMode(choice), remove_blank=False)
 
 
 def text_turn(side: Image.Image) -> float | None:
@@ -541,15 +516,14 @@ def measure_sheet(
     dpi: int,
     settings: Options,
     installed: set[str],
-    choices: Mapping[int, Choice],
     model: sane.Model,
 ) -> list[Measured]:
-    """One sheet's sides (sheet_sides, front then back, scanned at dpi),
-    measured: cropped to their paper, cleaned of each other's show-through
-    and turned upright together, as far as options ask. number is the first
-    side's place in the scan, from 1; installed, choices and model are
-    job.assemble's."""
-    options = settings.in_effect()  # per side: its own mode's
+    """Crop, clean, level and orient the sides of one sheet.
+
+    sheet_sides is front then back. number is the 1-based number of the
+    first side. installed lists the Tesseract languages available to
+    automatic detection. model is the scanner's."""
+    options = settings.in_effect()
     images: list[Image.Image] = []
     crops: list[sheet.Crop | None] = []
     for side_number, side in enumerate(sheet_sides, number):
@@ -575,19 +549,11 @@ def measure_sheet(
         ]
     else:
         both = [SheetSide(image) for image in images]
-    # Measure each side's text tilt whenever the scan crops: paper can feed
-    # in at a slant of its own, and the edges, which can run off the scan
-    # or be lost against the backing, straightened it only roughly. This is
-    # measured whatever a side's own choice, so its recipe carries the
-    # tilt even where its own mode does not level text (a Photo scan's
-    # side, stored as black and white in review, is then levelled too,
-    # without review measuring anything); levelled applies it only where
-    # the side's own options ask. As scanned crops no side, so none is
-    # measured; a side without text keeps the edges' turn.
-    chosen = [
-        side_options(settings, choices.get(side_number))
-        for side_number in range(number, number + len(both))
-    ]
+    # Measure text tilt whenever the scan crops. Edge-based straightening is
+    # only approximate, because edges can run off the scan or blend into
+    # the backing. The tilt is measured in every mode so the recipe has it
+    # if review later switches the side to a mode that levels text.
+    # levelled() applies it only when the options ask.
     tilts: list[float | None] = [None] * len(both)
     for index, side_number in enumerate(range(number, number + len(both))):
         if not options.straighten:
@@ -596,7 +562,7 @@ def measure_sheet(
             tilt = text_turn(both[index].deciding)
         if tilt is not None:
             tilts[index] = tilt
-            both[index] = levelled(both[index], tilt, chosen[index], dpi)
+            both[index] = levelled(both[index], tilt, settings, dpi)
     detections = [pages.Detection(side.deciding, dpi) for side in both]
     told = [language_of(side, options, installed) for side in detections]
     side_languages = [language or languages.FALLBACK for language in told]
@@ -609,10 +575,12 @@ def measure_sheet(
         Measured(
             side,
             paint,
-            Recipe(crop, tilt, turn, replace(its, language=language), language_told),
+            Recipe(
+                crop, tilt, turn, replace(settings, language=language), language_told
+            ),
         )
-        for side, paint, crop, tilt, turn, language, language_told, its in zip(
-            both, paints, crops, tilts, turns, side_languages, told, chosen
+        for side, paint, crop, tilt, turn, language, language_told in zip(
+            both, paints, crops, tilts, turns, side_languages, told
         )
     ]
 
