@@ -1,13 +1,19 @@
 """The scans kept for review: the latest scan, so its pages can be stored
 another way and its PDF made again (reviewwindow.py).
 
-Each scan has a folder under the store's root: the scanner's sides as
-lossless PNG (remaking from them repeats Automatic's decisions exactly), its
-pages as the PDF stores them, a thumbnail per side, and RECORD: the PDF, the
-scan's settings, and each side's result and the user's choice for it. The
-store keeps the latest scan and those held open for review; keep prunes the
-rest, and prune at start also clears folders a crash left half written.
-Scans are private: the folders are the owner's only.
+Each scan has a folder under the store's root containing:
+- the raw sides as lossless PNG, so rebuilding repeats Automatic's
+  decisions exactly;
+- a thumbnail per side;
+- each page made, keyed by its recipe, with a thumbnail and a result file;
+- each side's show-through paint, keyed by the two crops it was measured
+  from;
+- RECORD: the PDF path, the scan's settings, each side's scan recipe and
+  current recipe (if different), and the PDF's pages in order.
+
+The store keeps the latest scan and any scans held open for review. keep
+prunes the rest; prune also removes folders left half written by a crash.
+Folders are private to the current user.
 """
 
 import contextlib
@@ -27,13 +33,13 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import __version__, config, files, job, logs, pages, sane
+from . import __version__, config, files, job, logs, pages, sane, sheet
 from .options import Options, ScanMode
 
 log = logging.getLogger(__name__)
 
 RECORD = "scan.json"
-SIDES, PAGES, THUMBS = "sides", "pages", "thumbs"
+SIDES, PAGES, THUMBS, PAINT = "sides", "pages", "thumbs", "paint"
 PREVIEWS = "previews"  # pages as a choice would store them, made for the window
 SIDE_NAME, THUMB_NAME = "{:04d}.png", "{:04d}.png"
 # side number, choice, and the app version that made it (another version may
@@ -49,14 +55,80 @@ PNG_COMPRESSION = 6
 # thumbnail): keep refuses a scan when the disk has less free than this per side
 SIDE_BYTES = 10_000_000
 WRITERS = 4  # sides written at once
+LAYOUT = 2  # store layout version; records without it are layout 1
+_NOT_MEASURED = object()  # Store.keep/staged: show-through was not measured
 
 
-@dataclass(frozen=True)
-class Side:
-    number: int  # its place in the scan, from 1
-    mode: pages.Mode | None  # how its page is stored; None: left out
-    method: str  # why (job.SideResult.method)
-    choice: job.Choice | None  # the user's choice; None: the scan's mode
+class OtherLayout(ValueError):
+    """The record uses a layout this version cannot read.
+
+    earlier is True for an older layout, which is pruned quietly; a newer
+    layout is left alone for the newer version."""
+
+    def __init__(self, message: str, earlier: bool):
+        super().__init__(message)
+        self.earlier = earlier
+
+
+# These functions name every file in a scan's folder; nothing globs for them.
+def side_image_path(folder: Path, number: int) -> Path:
+    return folder / SIDES / SIDE_NAME.format(number)
+
+
+def side_thumbnail_path(folder: Path, number: int) -> Path:
+    return folder / THUMBS / THUMB_NAME.format(number)
+
+
+def page_result_path(folder: Path, number: int, recipe: job.Recipe) -> Path:
+    """recipe's result for the side: its mode, method and page file's name
+    (null when blank or left out). Existing means the page is complete:
+    written last, after the page and its thumbnail are in place."""
+    return folder / PAGES / f"{number:04d}-{recipe.key}.json"
+
+
+def page_path(folder: Path, number: int, recipe: job.Recipe, suffix: str) -> Path:
+    """Path of a side's page made by recipe; suffix is .tif or .jpg.
+
+    Written once, never overwritten."""
+    return folder / PAGES / f"{number:04d}-{recipe.key}{suffix}"
+
+
+def page_thumbnail_path(folder: Path, number: int, recipe: job.Recipe) -> Path:
+    return folder / THUMBS / f"{number:04d}-{recipe.key}.png"
+
+
+def paint_path(folder: Path, number: int, key: str) -> Path:
+    """Path of a side's show-through paint PNG for the crop pair key.
+
+    Written once, never overwritten."""
+    return folder / PAINT / f"{number:04d}-{key}.png"
+
+
+def paint_none_path(folder: Path, number: int, key: str) -> Path:
+    """Path of a marker file meaning no show-through was found for key."""
+    return folder / PAINT / f"{number:04d}-{key}.none"
+
+
+def paint_key(crop: sheet.Crop | None, other: sheet.Crop | None) -> str:
+    """Cache key for a side's paint, from its crop and its partner's crop."""
+    return job.key_of(
+        {
+            "crop": None if crop is None else crop.record(),
+            "other": None if other is None else other.record(),
+        }
+    )
+
+
+def other_crops(crops: list["sheet.Crop | None"]) -> list["sheet.Crop | None"]:
+    """Each side's partner's crop: job's sides come in twos
+    (job.SIDES_PER_SHEET), front then back; a last, unpaired side has
+    none."""
+    others: list[sheet.Crop | None] = [None] * len(crops)
+    for first in range(0, len(crops), job.SIDES_PER_SHEET):
+        pair = crops[first : first + job.SIDES_PER_SHEET]
+        if len(pair) == job.SIDES_PER_SHEET:
+            others[first], others[first + 1] = pair[1], pair[0]
+    return others
 
 
 @dataclass(frozen=True)
@@ -67,7 +139,9 @@ class Scan:
     pdf: Path
     made: float  # when it was stored (time.time())
     options: Options  # the scan's settings
-    sides: tuple[Side, ...]
+    sides: tuple[job.SideResult, ...]  # current results
+    scan_recipes: tuple[job.Recipe, ...]  # recipes from the original scan
+    pages: tuple[int, ...]  # side numbers in the PDF, in order
     model: sane.Model  # the scanner's, as the scan used it
 
     @property
@@ -76,15 +150,24 @@ class Scan:
 
     def side_image(self, number: int) -> Path:
         """The side as the scanner sent it."""
-        return self.folder / SIDES / SIDE_NAME.format(number)
+        return side_image_path(self.folder, number)
 
-    def thumbnail(self, number: int) -> Path:
-        return self.folder / THUMBS / THUMB_NAME.format(number)
+    def side_thumbnail(self, number: int) -> Path:
+        return side_thumbnail_path(self.folder, number)
 
     def page(self, number: int) -> Path | None:
-        """The side's page as the PDF stores it; None when left out."""
-        found = sorted((self.folder / PAGES).glob(f"{number:04d}.*"))
-        return found[0] if found else None
+        """The side's current page, or None when it is not in the PDF."""
+        if number not in self.pages:
+            return None
+        return self.sides[number - 1].page
+
+    def thumbnail(self, number: int) -> Path:
+        """The thumbnail of the side's current page, or of the raw side when
+        it is not in the PDF."""
+        if number in self.pages:
+            recipe = self.sides[number - 1].recipe
+            return page_thumbnail_path(self.folder, number, recipe)
+        return self.side_thumbnail(number)
 
     def preview(self, number: int, choice: job.Choice) -> Path | None:
         """The side's page as choice would store it, if made (Store.preview);
@@ -99,7 +182,18 @@ class Scan:
         return found[0] if found else None
 
     def choices(self) -> dict[int, job.Choice]:
-        return {side.number: side.choice for side in self.sides if side.choice}
+        """Each side's choice, as a bridge to the window and make_pdf,
+        which still speak choices (step 9 removes this): a side not in
+        the PDF whose current result is not blank, LEAVE_OUT; else a side
+        whose current recipe differs from its scan recipe, that recipe's
+        mode; else no choice."""
+        found: dict[int, job.Choice] = {}
+        for side, scan_recipe in zip(self.sides, self.scan_recipes):
+            if side.number not in self.pages and side.method != job.BLANK:
+                found[side.number] = job.LEAVE_OUT
+            elif side.recipe != scan_recipe:
+                found[side.number] = side.recipe.options.mode
+        return found
 
 
 class Store:
@@ -122,15 +216,27 @@ class Store:
 
     def scans(self) -> list[Scan]:
         """Every scan in the store; a folder that cannot be read is skipped."""
-        found = []
+        return self._read_all()[0]
+
+    def _read_all(self) -> tuple[list[Scan], set[str]]:
+        """Return the readable scans and the names of folders in an older
+        layout, which prune removes."""
+        found: list[Scan] = []
+        earlier: set[str] = set()
         for folder in self._folders():
             if folder.name.startswith(NEW_PREFIX):
                 continue
             try:
                 found.append(read(folder))
+            except OtherLayout as e:
+                if e.earlier:
+                    earlier.add(folder.name)
+                    log.debug("skipping an earlier layout, %s: %s", folder.name, e)
+                else:
+                    log.warning("cannot read the review of %s: %s", folder.name, e)
             except Exception as e:  # noqa: BLE001 - a damaged record is skipped, not fatal
                 log.warning("cannot read the review of %s: %s", folder.name, e)
-        return found
+        return found, earlier
 
     def hold(self, scan: Scan) -> Scan | None:
         """Keep scan in the store while it is reviewed, even after newer
@@ -161,13 +267,36 @@ class Store:
         new = Path(tempfile.mkdtemp(prefix=NEW_PREFIX, dir=self.root))
         folder = None
         try:
-            for part in (SIDES, PAGES, THUMBS):
+            for part in (SIDES, PAGES, THUMBS, PAINT):
                 (new / part).mkdir(mode=files.PRIVATE_DIR)
+            others = other_crops([side.recipe.crop for side in assembled.sides])
+            paints = [
+                assembled.paints.get(side.number, _NOT_MEASURED)
+                for side in assembled.sides
+            ]
             with ThreadPoolExecutor(WRITERS) as pool:  # map stops at the first failure
                 kept = tuple(
-                    pool.map(keep_side, repeat(new), batch.sides, assembled.sides)
+                    pool.map(
+                        keep_side,
+                        repeat(new),
+                        batch.sides,
+                        assembled.sides,
+                        others,
+                        paints,
+                    )
                 )
-            scan = Scan(new, pdf, time.time(), options, kept, batch.model)
+            scan_recipes = tuple(side.recipe for side in kept)
+            pages_in = tuple(side.number for side in assembled.pages)
+            scan = Scan(
+                new,
+                pdf,
+                time.time(),
+                options,
+                kept,
+                scan_recipes,
+                pages_in,
+                batch.model,
+            )
             write(scan)
             folder = claim_folder(self.root, pdf.stem)
             new.rename(folder)  # onto the empty folder claimed
@@ -178,7 +307,9 @@ class Store:
                     folder.rmdir()  # still empty: the rename did not happen
             raise
         self.prune()
-        return replace(scan, folder=folder)
+        # kept's page paths point under the renamed temporary folder, so
+        # read the scan back from its final folder.
+        return read(folder)
 
     def prune(self) -> None:
         """Remove every scan but those held and the latest whose PDF may
@@ -188,7 +319,7 @@ class Store:
         whose record cannot be read (a later version of the app may read
         it); what cannot be removed is logged and left. The PDFs are looked
         at outside the lock: a slow drive does not hold up hold."""
-        scans = self.scans()
+        scans, earlier = self._read_all()
         present = {scan.name for scan in scans if pdf_may_exist(scan.pdf)}
         with self._lock:
             kept = [scan for scan in scans if scan.name in present]
@@ -199,8 +330,9 @@ class Store:
                 try:
                     if folder.name.startswith(NEW_PREFIX):
                         doomed.append(folder)
-                    elif folder.name not in keep and any(
-                        scan.folder == folder for scan in scans
+                    elif folder.name in earlier or (
+                        folder.name not in keep
+                        and any(scan.folder == folder for scan in scans)
                     ):  # out of the store at once, under a name of its own
                         trash = Path(tempfile.mkdtemp(prefix=NEW_PREFIX, dir=self.root))
                         folder.rename(trash / folder.name)
@@ -337,7 +469,12 @@ def staged(
     sides: dict[int, Path],
     progress: job.Progress | None,
 ) -> job.Assembled:
-    """The remade pages, thumbnails and record, in staging."""
+    """The remade pages, thumbnails and record, in staging: an unchanged
+    recipe's page and thumbnail are copied from scan.folder rather than
+    rewritten (record_side's reuse_from), so commit's swap never loses one.
+    A side's paint, like every paint assemble measures, is kept straight in
+    scan.folder (it is cached under its crops, not the choices made now, so
+    it is untouched whether this update succeeds)."""
     made = staging / "made"  # as assemble makes them; recorded from there
     for folder in (staging / PAGES, staging / THUMBS, made):
         folder.mkdir(mode=files.PRIVATE_DIR)
@@ -346,26 +483,29 @@ def staged(
     )
     if not assembled.pages:
         raise sane.ScanError("every page would be left out; the PDF stays as it is")
+    others = other_crops([result.recipe.crop for result in assembled.sides])
+
+    def record(result: job.SideResult, other: "sheet.Crop | None") -> job.SideResult:
+        paint = assembled.paints.get(result.number, _NOT_MEASURED)
+        if paint is not _NOT_MEASURED:
+            keep_paint(scan.folder, result.number, result.recipe.crop, other, paint)
+        return record_side(staging, result, scan.folder)
+
     with ThreadPoolExecutor(WRITERS) as pool:  # map stops at the first failure
-        recorded = tuple(
-            pool.map(
-                lambda result: record_side(
-                    staging,
-                    result,
-                    scan.side_image(result.number),
-                    choices.get(result.number),
-                ),
-                assembled.sides,
-            )
-        )
-    write(replace(scan, folder=staging, sides=recorded))
-    return assembled
+        recorded = tuple(pool.map(record, assembled.sides, others))
+    # record_side moves or copies each page into staging, so the PDF is
+    # made from there, not from assemble's own (now emptied) pages_dir
+    final = job.Assembled(list(recorded), assembled.paints)
+    pages_in = tuple(result.number for result in final.pages)
+    write(replace(scan, folder=staging, sides=recorded, pages=pages_in))
+    return final
 
 
 def commit(folder: Path, staging: Path, pdf: Path) -> None:
-    """Put the staged pages, thumbnails and record in folder. When that
-    fails, the old ones go back, all of them, and job.PdfSaved is raised:
-    pdf is already updated, its review is not."""
+    """Put the staged pages, thumbnails and record in folder (paints are
+    not staged: staged() already put them straight in folder, untouched by
+    this). When this fails, the old ones go back, all of them, and
+    job.PdfSaved is raised: pdf is already updated, its review is not."""
     done: list[tuple[Path, Path]] = []  # the renames made, to undo
     try:
         for part in (PAGES, THUMBS):
@@ -411,27 +551,100 @@ def pdf_may_exist(pdf: Path) -> bool:
     return False
 
 
-def keep_side(folder: Path, side: Path, result: job.SideResult) -> Side:
-    """The scanner's side, kept losslessly, and the side recorded
-    (record_side)."""
-    kept = folder / SIDES / SIDE_NAME.format(result.number)
-    with Image.open(side) as image:
+def keep_side(
+    folder: Path,
+    raw: Path,
+    result: job.SideResult,
+    other_crop: "sheet.Crop | None" = None,
+    paint=_NOT_MEASURED,
+) -> job.SideResult:
+    """The scanner's side, kept losslessly, with its thumbnail (every side
+    gets one, whether or not it ends up in the PDF), its page recorded
+    (record_side), and, when show-through removal was measured for it
+    (job.Assembled.paints), its paint (keep_paint)."""
+    kept = side_image_path(folder, result.number)
+    with Image.open(raw) as image:
         image.save(kept, compress_level=PNG_COMPRESSION, dpi=image.info.get("dpi"))
-    return record_side(folder, result, kept, None)
+    thumbnail(kept, side_thumbnail_path(folder, result.number))
+    recorded = record_side(folder, result, None)
+    if paint is not _NOT_MEASURED:
+        keep_paint(folder, result.number, result.recipe.crop, other_crop, paint)
+    return recorded
 
 
 def record_side(
-    folder: Path, result: job.SideResult, scanned: Path, choice: job.Choice | None
-) -> Side:
-    """result's page copied into folder's PAGES, its thumbnail in THUMBS (of
-    the page, or of scanned, the side as the scanner sent it, when it has
-    none), and the side's entry in the record."""
+    page_folder: Path, result: job.SideResult, reuse_from: Path | None
+) -> job.SideResult:
+    """result's page (job.assemble made it in its own temp folder) moved
+    under page_folder's PAGES, named by its recipe's key, with its
+    thumbnail beside it in THUMBS, then its result file (written last: its
+    existing means the page is complete). A blank or left-out side (no
+    page) still gets a result file, so it reads back as complete too. When
+    reuse_from already has this key's result, with a page (an unchanged
+    recipe, at an update), that page and thumbnail are copied from there
+    instead, and the one job.assemble just made is dropped: page files are
+    written once and never overwritten."""
+    recipe, number = result.recipe, result.number
+    target = page_result_path(page_folder, number, recipe)
+    if result.page is not None and reuse_from is not None:
+        existing = page_result_path(reuse_from, number, recipe)
+        if existing.is_file():
+            stored = json.loads(existing.read_text())
+            if stored["page"] is not None:
+                result.page.unlink()  # this key is already stored; drop it
+                page = page_folder / PAGES / stored["page"]
+                shutil.copyfile(reuse_from / PAGES / stored["page"], page)
+                shutil.copyfile(
+                    page_thumbnail_path(reuse_from, number, recipe),
+                    page_thumbnail_path(page_folder, number, recipe),
+                )
+                files.replace_file(target, existing.read_bytes(), files.PRIVATE_FILE)
+                return job.SideResult(number, result.mode, result.method, page, recipe)
     page = None
     if result.page is not None:
-        page = folder / PAGES / result.page.name
-        shutil.copyfile(result.page, page)
-    thumbnail(page or scanned, folder / THUMBS / THUMB_NAME.format(result.number))
-    return Side(result.number, result.mode, result.method, choice)
+        page = page_path(page_folder, number, recipe, result.page.suffix)
+        shutil.move(result.page, page)
+        thumbnail(page, page_thumbnail_path(page_folder, number, recipe))
+    files.replace_file(
+        target,
+        json.dumps(
+            {
+                "mode": result.mode,
+                "method": result.method,
+                "page": page.name if page is not None else None,
+            }
+        ).encode(),
+        files.PRIVATE_FILE,
+    )
+    return job.SideResult(number, result.mode, result.method, page, recipe)
+
+
+def keep_paint(
+    folder: Path,
+    number: int,
+    crop: "sheet.Crop | None",
+    other: "sheet.Crop | None",
+    paint: Path | None,
+) -> None:
+    """Store a side's paint under its crop pair key, moving the file in.
+
+    When paint is None, write a marker meaning nothing showed through.
+    Existing files are never overwritten."""
+    key = paint_key(crop, other)
+    if paint is None:
+        target = paint_none_path(folder, number, key)
+        if not target.is_file():
+            temporary = target.with_name(f"{NEW_PREFIX}{target.name}")
+            temporary.touch()
+            os.replace(temporary, target)
+        return
+    target = paint_path(folder, number, key)
+    if target.is_file():
+        paint.unlink()
+        return
+    temporary = target.with_name(f"{NEW_PREFIX}{target.name}")
+    shutil.move(paint, temporary)
+    os.replace(temporary, target)
 
 
 def thumbnail(source: Path, target: Path) -> None:
@@ -476,19 +689,16 @@ def newest(scans: list[Scan]) -> Scan | None:
 
 def write(scan: Scan) -> None:
     record = {
+        "layout": LAYOUT,
         config.VERSION_KEY: config.FORMAT,  # of the options; none before 0.1.2
         "pdf": str(scan.pdf),
         "made": scan.made,
         "options": asdict(scan.options),
         "sides": [
-            {
-                "number": side.number,
-                "mode": side.mode,
-                "method": side.method,
-                "choice": side.choice,
-            }
-            for side in scan.sides
+            side_record(result, scan_recipe)
+            for result, scan_recipe in zip(scan.sides, scan.scan_recipes)
         ],
+        "pages": list(scan.pages),
         "model": asdict(scan.model),
     }
     files.replace_file(
@@ -496,17 +706,35 @@ def write(scan: Scan) -> None:
     )
 
 
+def side_record(result: job.SideResult, scan_recipe: job.Recipe) -> dict:
+    """Return a side's record entry.
+
+    The current recipe is stored only when it differs from scan_recipe;
+    read() falls back to scan_recipe otherwise."""
+    entry = {"number": result.number, "scan_recipe": scan_recipe.record()}
+    if result.recipe != scan_recipe:
+        entry["recipe"] = result.recipe.record()
+    return entry
+
+
 def read(folder: Path) -> Scan:
-    """The scan stored in folder; raises OSError, ValueError (including a
-    record a later version wrote), KeyError, TypeError, RecursionError or
-    config.ConfigError (a setting no scan can have) when it cannot be
-    read."""
-    parts = ("", SIDES, PAGES, THUMBS, PREVIEWS, RECORD)
+    """Read the scan stored in folder.
+
+    Raises OSError, ValueError, KeyError, TypeError, RecursionError or
+    config.ConfigError when it cannot be read. ValueError includes
+    OtherLayout for an older layout or settings format, and records written
+    by a newer version."""
+    parts = ("", SIDES, PAGES, THUMBS, PREVIEWS, PAINT, RECORD)
     if any((folder / part).is_symlink() for part in parts):
         raise ValueError(f"{folder.name} holds a link")
     record = json.loads((folder / RECORD).read_text())
     if not isinstance(record, dict):
         raise TypeError(f"{folder.name}: {RECORD} holds no record")
+    layout = record.get("layout", 1)
+    if layout != LAYOUT:
+        raise OtherLayout(
+            f"{folder.name} was recorded in layout {layout}", layout < LAYOUT
+        )
     made = float(record["made"])
     if not math.isfinite(made):
         raise ValueError(f"{folder.name} was stored at no time: {made}")
@@ -515,20 +743,46 @@ def read(folder: Path) -> Scan:
         # made again here, its PDF would lose that version's settings: left
         # for it (a record that cannot be read is never pruned)
         raise ValueError(f"{folder.name} was recorded by a later version")
+    where = str(folder / RECORD)
+    options = config.scan_options(record["options"], written, where)
+    if written < config.FORMAT:
+        # Pages are keyed by recipes in the old options format, so upgraded
+        # recipes would not find them. Prune it like an older layout.
+        raise OtherLayout(
+            f"{folder.name} was recorded in settings format {written}", True
+        )
+    sides: list[job.SideResult] = []
+    scan_recipes: list[job.Recipe] = []
+    for entry in record["sides"]:
+        number = int(entry["number"])
+        scan_recipe = job.Recipe.from_record(entry["scan_recipe"], written, where)
+        recipe = (
+            job.Recipe.from_record(entry["recipe"], written, where)
+            if "recipe" in entry
+            else scan_recipe
+        )
+        result = json.loads(page_result_path(folder, number, recipe).read_text())
+        page = None
+        if result["page"] is not None:
+            page = folder / PAGES / result["page"]
+        sides.append(
+            job.SideResult(
+                number,
+                pages.Mode(result["mode"]) if result["mode"] else None,
+                str(result["method"]),
+                page,
+                recipe,
+            )
+        )
+        scan_recipes.append(scan_recipe)
     return Scan(
         folder,
         Path(record["pdf"]),
         made,
-        config.scan_options(record["options"], written, str(folder / RECORD)),
-        tuple(
-            Side(
-                int(side["number"]),
-                pages.Mode(side["mode"]) if side["mode"] else None,
-                str(side["method"]),
-                choice_of(side["choice"]),
-            )
-            for side in record["sides"]
-        ),
+        options,
+        tuple(sides),
+        tuple(scan_recipes),
+        tuple(int(n) for n in record["pages"]),
         sane.Model(
             record["model"]["name"],
             tuple(record["model"]["options"]),

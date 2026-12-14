@@ -81,6 +81,16 @@ class SheetTurnsTest(unittest.TestCase):
         self.assertEqual(job.sheet_turns(detections, ["eng", "eng"]), [HALF, HALF])
 
 
+class RecipeRecordTest(unittest.TestCase):
+    def test_a_recipe_round_trips_through_its_record(self):
+        paper = sheet.Paper(size=(100, 140), color=(250, 250, 250), offset=(2, 0))
+        crop = sheet.Crop(1.5, 240, (10, 20, 500, 700), paper)
+        recipe = job.Recipe(crop, 0.01, 90, config.default_options(), "nld+deu")
+        again = job.Recipe.from_record(recipe.record(), config.FORMAT, "x")
+        self.assertEqual(again, recipe)
+        self.assertEqual(again.key, recipe.key)
+
+
 @unittest.skipUnless(shutil.which(pages.TESSERACT), "needs Tesseract")
 class AssembleTest(unittest.TestCase):
     """One fed sheet (as the scanner sends it: backing around a tilted
@@ -133,6 +143,8 @@ class AssembleTest(unittest.TestCase):
         cleaned = []
 
         class FakePaint:
+            pixels = Image.new("RGBA", (1, 1))
+
             def apply(self, side):
                 out = side.copy()  # A new image, distinct from the input.
                 cleaned.append(out)
@@ -159,13 +171,35 @@ class AssembleTest(unittest.TestCase):
         for got, side in zip(measured, cleaned, strict=True):
             self.assertIs(got, side)  # measured as show-through left it
 
-    def test_a_photo_is_not_turned_by_lines_in_it(self):
-        self.assertEqual(self.measured(ScanMode.PHOTO)[0], [])
-        # a side's own choice decides for that side
-        measured, cleaned = self.measured(choices={2: ScanMode.PHOTO})
-        self.assertEqual(len(measured), 1)
-        self.assertIs(measured[0], cleaned[0])
-        self.assertEqual(len(self.measured(ScanMode.PHOTO, {1: ScanMode.GRAY})[0]), 1)
+    def test_a_photos_tilt_is_measured(self):
+        # every side's tilt is measured whenever the scan crops, whatever
+        # its own mode or choice: a photo's recipe carries a tilt its own
+        # page does not use
+        measured, _ = self.measured(ScanMode.PHOTO)
+        self.assertEqual(len(measured), 2)
+        measured, _ = self.measured(choices={2: ScanMode.PHOTO})
+        self.assertEqual(len(measured), 2)
+
+    def test_a_photo_is_stored_unlevelled_its_recipe_keeping_the_tilt(self):
+        stored = []
+
+        def store_side(side, recipe, dpi, pages_dir, number):
+            stored.append((side, recipe))
+            return job.SideResult(number, None, job.BLANK, None, recipe)
+
+        options = replace(
+            config.default_options(), mode=ScanMode.PHOTO, searchable=False
+        )
+        with (
+            mock.patch.object(pages, "text_tilt", return_value=math.radians(1)),
+            mock.patch.object(job, "store_side", side_effect=store_side),
+        ):
+            job.assemble(self.sides, self.tmp, options, model=IX500)
+        (front, front_recipe), _ = stored
+        with Image.open(self.sides[1]) as raw:
+            cropped = front_recipe.crop.apply(raw.convert("RGB"))
+        self.assertEqual(front.scanned.size, cropped.size)  # Not rotated or cut.
+        self.assertIsNotNone(front_recipe.tilt)  # Used by review's other modes.
 
     def test_as_scanned_turns_no_side_whatever_its_choice(self):
         # the whole scan, backing and all: what Leptonica misreads
@@ -255,6 +289,8 @@ class AssembleTest(unittest.TestCase):
         cleaned = {}
 
         class FakePaint:
+            pixels = Image.new("RGBA", (1, 1))
+
             def __init__(self, side, other):
                 self._side, self._other = side, other
 

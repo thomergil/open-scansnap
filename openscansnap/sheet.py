@@ -117,6 +117,36 @@ class Crop:
     box: tuple[int, int, int, int] | None  # left, top, right, bottom; None: no crop
     paper: Paper | None  # None: not snapped to a standard paper size
 
+    def record(self) -> dict:
+        """Return the crop as JSON-compatible values."""
+        return {
+            "angle": self.angle,
+            "fill": self.fill,
+            "box": None if self.box is None else list(self.box),
+            "paper": None
+            if self.paper is None
+            else {
+                "size": list(self.paper.size),
+                "color": list(self.paper.color),
+                "offset": list(self.paper.offset),
+            },
+        }
+
+    @classmethod
+    def from_record(cls, record: dict) -> "Crop":
+        """Rebuild a crop from the output of record()."""
+        paper = record["paper"]
+        return cls(
+            record["angle"],
+            record["fill"],
+            None if record["box"] is None else tuple(record["box"]),
+            None
+            if paper is None
+            else Paper(
+                tuple(paper["size"]), tuple(paper["color"]), tuple(paper["offset"])
+            ),
+        )
+
     def apply(self, image: Image.Image) -> Image.Image:
         if self.angle:
             image = image.rotate(

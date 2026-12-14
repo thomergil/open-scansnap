@@ -14,8 +14,8 @@ import numpy as np
 import pypdfium2
 from PIL import Image, ImageDraw
 
-from openscansnap import config, files, job, pages, pdf, review, sane
-from openscansnap.options import ScanMode, ShowThrough
+from openscansnap import config, files, job, pages, pdf, review, sane, showthrough
+from openscansnap.options import ScanMode
 
 DPI = 300
 IX500 = sane.MODELS["ScanSnap iX500"]
@@ -92,6 +92,76 @@ class StoreTest(StoredScan):
         self.assertIsNone(kept.page(2))  # left out: no page
         with Image.open(kept.side_image(1)) as image:  # the scanner's, unchanged
             self.assertEqual(image.getpixel((5, 5)), (200, 200, 200))
+
+    def test_a_kept_scan_reads_back_with_its_recipes(self):
+        recipe = job.Recipe(None, None, None, self.options, "eng")
+        kept = self.keep()
+        self.assertEqual(kept.scan_recipes, (recipe, recipe))
+        self.assertEqual(kept.pages, (1,))  # Side 2 is blank.
+        again = review.read(kept.folder)
+        self.assertEqual(again.scan_recipes, kept.scan_recipes)
+        self.assertEqual(again.pages, kept.pages)
+        self.assertEqual([s.mode for s in again.sides], [s.mode for s in kept.sides])
+
+    def test_a_side_not_in_the_pdf_reads_back_blank_or_left_out(self):
+        # blank, by nothing the user chose, has no choice; left out, by a
+        # choice, has one (the choice bridge, until step 9). Side 3's
+        # choice keeps a page in the PDF: every side here is a uniform,
+        # blank scan, so an update would else leave every page out.
+        kept = self.keep(sides=3)
+        self.assertEqual(kept.choices(), {})
+        choices = {1: job.LEAVE_OUT, 3: ScanMode.GRAY}
+        with mock.patch.object(pdf, "write", side_effect=write_pdf):
+            self.store.make_pdf(kept, choices)
+        again = self.store.latest()
+        got = again.choices()
+        self.assertEqual(got[1], job.LEAVE_OUT)
+        self.assertEqual(got[3], ScanMode.GRAY)
+        self.assertIsNone(again.page(1))
+        self.assertEqual(again.sides[0].method, job.LEFT_OUT)
+        self.assertIsNone(again.page(2))  # untouched: still blank
+        self.assertEqual(again.sides[1].method, job.BLANK)
+        self.assertIsNotNone(again.page(3))
+
+    def test_a_kept_scans_measured_paint_is_stored(self):
+        front, back = self.tmp / "front.tif", self.tmp / "back.tif"
+        side(front, 200)
+        side(back, 200)
+        pixels = Image.new("RGBA", SIZE, (0, 0, 0, 0))
+        ImageDraw.Draw(pixels).rectangle((10, 10, 40, 40), fill=(0, 0, 0, 255))
+        paint = showthrough.Paint(pixels)
+        pages_dir = self.tmp / "made"
+        pages_dir.mkdir()
+        with mock.patch.object(showthrough, "find_paint", side_effect=[paint, None]):
+            assembled = job.assemble(
+                {1: front, 2: back}, pages_dir, self.options, model=IX500
+            )
+        batch = job.Batch("scan_1", self.tmp, [front, back], None, IX500)
+        pdf_path = self.tmp / "scan_1.pdf"
+        pdf_path.write_bytes(b"pdf")
+        kept = self.store.keep(pdf_path, assembled, batch, self.options)
+        found = (kept.folder / review.PAINT).iterdir()
+        painted = {p.suffix: p for p in found}
+        self.assertEqual(set(painted), {".png", ".none"})
+        with Image.open(painted[".png"]) as image:
+            self.assertEqual(image.getpixel((25, 25)), (0, 0, 0, 255))
+
+    def test_an_earlier_layout_is_pruned_without_a_warning(self):
+        earlier = {
+            "layout": "layout 1: a record from before recipes",
+            # Pages keyed by options in the previous settings format.
+            "version": "settings format 1, from 0.1",
+        }
+        for key, record_of in earlier.items():
+            with self.subTest(record_of):
+                kept = self.keep(f"scan_{key}")
+                record = kept.folder / review.RECORD
+                data = json.loads(record.read_text())
+                del data[key]
+                record.write_text(json.dumps(data))
+                with self.assertNoLogs("openscansnap.review", "WARNING"):
+                    self.store.prune()
+                self.assertFalse(kept.folder.exists())
 
     def test_only_the_latest_and_held_scans_stay(self):
         first = self.keep("scan_1")
@@ -207,11 +277,13 @@ class StoreTest(StoredScan):
             self.store.prune()
         self.assertEqual([scan.name for scan in self.store.scans()], [kept.name])
 
-    def test_a_record_with_a_choice_no_side_can_have_is_skipped(self):
+    def test_a_side_whose_recipe_has_a_value_no_side_can_have_is_skipped(self):
         kept = self.keep()
         record = kept.folder / review.RECORD
         data = json.loads(record.read_text())
-        data["sides"][0]["choice"] = "sideways"
+        changed = json.loads(json.dumps(data["sides"][0]["scan_recipe"]))
+        changed["options"]["straighten"] = "yes"
+        data["sides"][0]["recipe"] = changed
         record.write_text(json.dumps(data))
         with self.assertLogs("openscansnap.review", "WARNING"):
             self.assertEqual(self.store.scans(), [])
@@ -292,20 +364,6 @@ class StoreTest(StoredScan):
         record.write_text(json.dumps(data))
         with self.assertRaisesRegex(config.ConfigError, "straighten must be a bool"):
             review.read(kept.folder)
-
-    def test_a_record_of_0_1_reads_its_show_through_as_it_meant(self):
-        # 0.1.0 and 0.1.1 recorded show-through removal on or off: off stays
-        # off when such a scan is made again, not the new default
-        kept = self.keep()
-        record = kept.folder / review.RECORD
-        data = json.loads(record.read_text())
-        del data["version"]  # 0.1 recorded none
-        del data["options"]["show_through"]
-        data["options"]["remove_show_through"] = False
-        record.write_text(json.dumps(data))
-        self.assertEqual(
-            review.read(kept.folder).options.show_through, ShowThrough.KEEP
-        )
 
 
 class MakePdfTest(StoredScan):

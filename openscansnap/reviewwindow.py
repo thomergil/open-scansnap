@@ -465,19 +465,20 @@ class ReviewWindow(NSObject):
     @objc.python_method
     def page_number(self, row: int) -> int | None:
         """The page's number in the PDF; None when it is left out."""
-        if self.scan.sides[row].mode is None:
+        number = self.scan.sides[row].number
+        if number not in self.scan.pages:
             return None
-        return sum(1 for side in self.scan.sides[: row + 1] if side.mode is not None)
+        return self.scan.pages.index(number) + 1
 
     @objc.python_method
-    def result(self, side: review.Side) -> str:
+    def result(self, side: job.SideResult) -> str:
         """How the side is stored, as the list says it."""
         if side.mode is not None:
             return STORED[side.mode]
         return TEXT["by_choice"] if side.method == job.LEFT_OUT else TEXT["blank"]
 
     @objc.python_method
-    def left_out_heading(self, side: review.Side) -> str:
+    def left_out_heading(self, side: job.SideResult) -> str:
         """Why the side is not in the PDF, as the preview's heading says it."""
         if side.method == job.LEFT_OUT:
             return TEXT["by_choice_heading"]
@@ -498,14 +499,17 @@ class ReviewWindow(NSObject):
         ]
 
     @objc.python_method
-    def chosen(self, side: review.Side) -> str:
-        """The side's choice as the popup names it: its own; else the scan's
-        mode, or OUT for a side not in the PDF (picking the scan's mode then
-        brings it back)."""
-        choice = self.pending.get(side.number, side.choice)
+    def chosen(self, side: job.SideResult, choices: dict[int, job.Choice]) -> str:
+        """The side's choice as the popup names it: a pending change, else
+        its own in choices (the scan's, scan.choices()); else the scan's
+        mode, or OUT for a side not in the PDF (picking the scan's mode
+        then brings it back)."""
+        choice = self.pending.get(side.number, choices.get(side.number))
         if choice is not None:
             return str(choice)
-        return OUT if side.mode is None else str(self.scan.options.mode)
+        if side.number not in self.scan.pages:
+            return OUT
+        return str(self.scan.options.mode)
 
     @objc.python_method
     def show_selection(self) -> None:
@@ -515,7 +519,8 @@ class ReviewWindow(NSObject):
             self.drop_preview()
             return
         self.choice.setEnabled_(self.updating is None)
-        values = {self.chosen(self.scan.sides[row]) for row in rows}
+        choices = self.scan.choices()
+        values = {self.chosen(self.scan.sides[row], choices) for row in rows}
         shown = MIXED if len(values) > 1 else values.pop()
         for state in (MIXED, OUT):
             item = self.choice.itemAtIndex_(
@@ -541,7 +546,7 @@ class ReviewWindow(NSObject):
     # --- the preview
 
     @objc.python_method
-    def show_page(self, side: review.Side) -> None:
+    def show_page(self, side: job.SideResult) -> None:
         """Show the side as the PDF has it or, when its choice was changed,
         as that choice would store it, also while an update stores the
         change. A side changed to a mode is made on the preview thread, with
@@ -615,7 +620,7 @@ class ReviewWindow(NSObject):
 
     @objc.python_method
     def pages(self) -> int:
-        return sum(1 for side in self.scan.sides if side.mode is not None)
+        return len(self.scan.pages)
 
     # --- choosing
 
@@ -623,19 +628,21 @@ class ReviewWindow(NSObject):
         value = str(sender.selectedItem().representedObject())
         if value in (MIXED, OUT):
             return
+        choices = self.scan.choices()
         for row in self.selected():
             side = self.scan.sides[row]
+            own_choice = choices.get(side.number)
             # picking the scan's own mode clears the side's choice, except
             # where its place in the PDF rests on a choice: a side not in the
             # PDF, or one a choice brought back. There it is a choice of its
             # own, which keeps the side in.
             own = (
-                side.mode is None
-                or side.choice is not None
+                side.number not in self.scan.pages
+                or own_choice is not None
                 or value != str(self.scan.options.mode)
             )
             choice = value if own else None
-            if choice == side.choice:
+            if choice == own_choice:
                 self.pending.pop(side.number, None)
             else:
                 self.pending[side.number] = choice
@@ -664,7 +671,10 @@ class ReviewWindow(NSObject):
         # a side with no choice of its own comes out as it did: a remake
         # repeats Automatic's decisions
         if all(
-            choices.get(side.number, None if side.mode else job.LEAVE_OUT)
+            choices.get(
+                side.number,
+                None if side.number in self.scan.pages else job.LEAVE_OUT,
+            )
             == job.LEAVE_OUT
             for side in self.scan.sides
         ):
