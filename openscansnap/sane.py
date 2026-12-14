@@ -244,9 +244,9 @@ class Model:
     name: str | None
     options: tuple[str, ...] = ()  # scanimage options
     # Whether the scan shows the backing only beside the sheet, not before
-    # and after it: sheet.straighten_and_crop measures the backing in the
-    # side columns, and sheet.snapped_to_paper crops the end, which no edge
-    # marks.
+    # and after it: sheet.find_crop then measures the backing in the side
+    # columns and snaps the sheet to a standard paper size, since no edge
+    # marks its end.
     backing_beside: bool = False
 
     def __str__(self) -> str:

@@ -310,9 +310,9 @@ def assemble(
             with logs.for_side(number), Image.open(side) as image:
                 image = image.convert("RGB")
                 if options.straighten:
-                    image = sheet.straighten_and_crop(image, dpi, model.backing_beside)
-                    if model.backing_beside:  # no backing after the sheet to crop by
-                        image = sheet.snapped_to_paper(image, dpi)
+                    image = sheet.find_crop(image, dpi, model.backing_beside).apply(
+                        image
+                    )
                 images.append(image)
         # each side cleaned of the other's show-through, when the scan may
         # remove it on some page: both sides as the paper has them

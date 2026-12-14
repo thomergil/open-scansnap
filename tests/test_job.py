@@ -286,7 +286,8 @@ class AssembleTest(unittest.TestCase):
         # a black and white page's ink comes from the side as scanned, its
         # decisions from the cleaned side: they must line up
         with Image.open(self.sides[1]) as raw:
-            straight = sheet.straighten_and_crop(raw.convert("RGB"), DPI).size
+            rgb = raw.convert("RGB")
+            straight = sheet.find_crop(rgb, DPI).apply(rgb).size
         for show_through in ShowThrough:
             got = []
 
