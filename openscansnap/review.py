@@ -35,7 +35,7 @@ from pathlib import Path
 from PIL import Image
 
 from . import config, files, job, logs, pages, sane, sheet, showthrough
-from .options import Options, ScanMode
+from .options import Options
 
 log = logging.getLogger(__name__)
 
@@ -171,19 +171,12 @@ class Scan:
             return page_thumbnail_path(self.folder, number, recipe)
         return self.side_thumbnail(number)
 
-    def choices(self) -> dict[int, job.Choice]:
-        """Each side's choice, as a bridge to the window and make_pdf,
-        which still speak choices (step 9 removes this): a side not in
-        the PDF whose current result is not blank, LEAVE_OUT; else a side
-        whose current recipe differs from its scan recipe, that recipe's
-        mode; else no choice."""
-        found: dict[int, job.Choice] = {}
-        for side, scan_recipe in zip(self.sides, self.scan_recipes):
-            if side.number not in self.pages and side.method != job.BLANK:
-                found[side.number] = job.LEAVE_OUT
-            elif side.recipe != scan_recipe:
-                found[side.number] = side.recipe.options.mode
-        return found
+    def scan_result(self, number: int) -> job.SideResult:
+        """The result of the side's original scan recipe."""
+        side, recipe = self.sides[number - 1], self.scan_recipes[number - 1]
+        if side.recipe == recipe:
+            return side
+        return read_result(self.folder, number, recipe)
 
 
 class Store:
@@ -677,13 +670,6 @@ def thumbnail(source: Path, target: Path) -> None:
         small = image.convert("L" if image.mode in ("1", "L") else "RGB")
         small.thumbnail((THUMB_PIXELS, THUMB_PIXELS), Image.Resampling.BOX)
         small.save(target)
-
-
-def choice_of(value: str | None) -> job.Choice | None:
-    """A recorded choice; raises ValueError for one no side can have."""
-    if value is None or value == job.LEAVE_OUT:
-        return value
-    return ScanMode(value)
 
 
 def claim_folder(root: Path, stem: str) -> Path:

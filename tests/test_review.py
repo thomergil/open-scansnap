@@ -375,7 +375,6 @@ class MakePdfTest(StoredScan):
         self.assertEqual(again.page(1), None)  # Excluded, but its page is kept.
         self.assertEqual(again.sides[0].page, kept.sides[0].page)
         self.assertEqual(again.sides[1].mode, pages.Mode.COLOR)
-        self.assertEqual(again.choices(), {1: job.LEAVE_OUT, 2: ScanMode.COLOR})
         self.assertEqual(
             sorted(p.name for p in kept.pdf.parent.glob(f".{kept.pdf.stem}*")), []
         )  # nothing left beside the PDF
