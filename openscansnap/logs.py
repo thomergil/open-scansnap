@@ -34,6 +34,8 @@ KEPT = 3
 _scan: ContextVar[str] = ContextVar("scan", default=NO_SCAN)
 
 log = logging.getLogger(__name__)
+# User actions: the app's controls (activity.py) and the scanner's button.
+USER = logging.getLogger("openscansnap.user")
 
 
 class Formatter(logging.Formatter):

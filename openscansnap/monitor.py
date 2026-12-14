@@ -19,7 +19,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Protocol, TypeVar
 
-from . import config, firmware, job, sane, saneapi, scanner
+from . import config, firmware, job, logs, sane, saneapi, scanner
 
 log = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -427,7 +427,6 @@ class Monitor:
         self._maker.start()
 
     def request_scan(self) -> None:
-        log.info("scan asked for in the app")
         self._requested.set()
         self._wake.set()
 
@@ -446,7 +445,10 @@ class Monitor:
         or what making it raised."""
         future: Future[Path] = Future()
         with self._lock:
-            self._snapshot = replace(self._snapshot, making=self._snapshot.making + 1)
+            ahead = self._snapshot.making
+            self._snapshot = replace(self._snapshot, making=ahead + 1)
+        if ahead:
+            log.info("PDF waits for %d made before it", ahead)
         self._pdfs.put((make_pdf, future))
         return future
 
@@ -571,7 +573,7 @@ class Monitor:
                 paper_loads=loads,
             )
         if last is not None and values[SCAN_BUTTON] and not last[SCAN_BUTTON]:
-            log.info("scan button pressed")
+            logs.USER.info("scanner's scan button pressed")
             self._requested.set()
 
     def _run_scan(self) -> None:

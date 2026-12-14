@@ -238,9 +238,10 @@ class Store:
         the PDF unchanged, when it was moved or deleted, when every page
         would be left out, or when making it fails; and, the PDF updated,
         when its review could not follow (job.PdfSaved)."""
+        chosen = ", ".join(f"side {n}: {c}" for n, c in sorted(choices.items()))
         with (
             logs.for_scan(scan.pdf.stem),
-            logs.timed(log, "making the PDF again, as chosen in review"),
+            logs.timed(log, f"making the PDF again, as chosen in review ({chosen})"),
         ):
             return self._remake(scan, choices, progress)
 

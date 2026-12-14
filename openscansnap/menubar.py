@@ -80,6 +80,7 @@ from PyObjCTools import AppHelper
 from . import (
     APP_NAME,
     __version__,
+    activity,
     appicon,
     bundle,
     config,
@@ -493,7 +494,7 @@ def confirm(title: str, body: str, action: str) -> bool:
     panel.addButtonWithTitle_(action)
     panel.addButtonWithTitle_(TEXT["cancel"])
     NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
-    return panel.runModal() == NSAlertFirstButtonReturn
+    return activity.answer(panel) == NSAlertFirstButtonReturn
 
 
 def alert(title: str, body: str) -> None:
@@ -502,7 +503,7 @@ def alert(title: str, body: str) -> None:
     panel.setMessageText_(title)
     panel.setInformativeText_(body)
     NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
-    panel.runModal()
+    activity.answer(panel)
 
 
 class MenuBar(NSObject):
@@ -923,7 +924,7 @@ class MenuBar(NSObject):
         panel.addButtonWithTitle_(TEXT["cancel"])
         panel.window().setInitialFirstResponder_(field)
         NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
-        if panel.runModal() != NSAlertFirstButtonReturn:
+        if activity.answer(panel) != NSAlertFirstButtonReturn:
             return
         try:
             scanner.set_password(str(field.stringValue()))
@@ -1123,6 +1124,9 @@ def use_debug_logging(on: bool) -> None:
 
 
 def main() -> None:
+    # Create the shared application first so every later request gets this
+    # subclass, which logs user actions.
+    app = activity.App.sharedApplication()
     bundle.use_bundled_tools()
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
     # An exception in Python code AppKit calls (a table's rows, a timer) ends
@@ -1146,7 +1150,6 @@ def main() -> None:
         platform.mac_ver()[0],
         platform.python_version(),
     )
-    app = NSApplication.sharedApplication()
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)  # no Dock icon
     app.setApplicationIconImage_(appicon.image())  # in alerts, also outside the .app
     try:

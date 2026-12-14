@@ -141,6 +141,7 @@ def save(name: str, value, path: Path | None = None) -> None:
         _settings(_merged(read.user, path), path)  # refuse what load() rejects
         path.parent.mkdir(parents=True, exist_ok=True)
         _write(path, read.user)
+    log.info("setting %s saved: %r", name, value)
 
 
 def _set(settings: dict, name: str, value) -> None:
