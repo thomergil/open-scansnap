@@ -58,17 +58,22 @@ ISO = {
 # Indonesian and Malay share most of their words (measured, 2026-11-23)
 READ_TOGETHER = ({"id", "ms"},)
 LEAST_TEXT = 20  # characters py3langid needs to tell a language
+# Minimum probability for py3langid's best guess. Real text scores close to
+# 1.0; OCR noise from a nearly blank page scores around 0.07.
+MIN_CONFIDENCE = 0.5
 
 
 def detect(side: pages.Detection, installed: set[str]) -> str:
-    """The Tesseract language(s), joined by LANGUAGE_SEPARATOR, of the side's
-    text (any way up: it is read turned as Tesseract's orientation report
-    proposes), among installed. A script with one installed language
-    settles it; otherwise the side is read (Latin script: in English, enough
-    to tell; others: in their languages) and py3langid names the language.
-    With too little text to tell: FALLBACK for Latin script, all of the
-    script's installed languages for another."""
-    script = page_script(side.report) or LATIN  # little text: most likely Latin
+    """Return the side's Tesseract language(s), joined by LANGUAGE_SEPARATOR.
+
+    Only installed languages are considered. The side is turned upright as
+    the orientation report proposes before OCR. Latin-script text is OCRed
+    in English, which is enough for identification; other scripts are OCRed
+    in all their candidate languages. If there is too little text or the
+    guess is not confident, return FALLBACK for Latin script, or all of the
+    script's installed languages otherwise.
+    """
+    script = page_script(side.report) or LATIN  # Little text: assume Latin.
     candidates = [c for c in SCRIPT_LANGUAGES.get(script, ()) if c in installed]
     if len(candidates) <= 1:
         return candidates[0] if candidates else FALLBACK
@@ -79,8 +84,18 @@ def detect(side: pages.Detection, installed: set[str]) -> str:
         return FALLBACK if script == LATIN else reading
     identifier = language_identifier()
     identifier.set_languages(sorted({ISO[code] for code in candidates}))
-    iso, _ = identifier.classify(text)
+    scores = dict(identifier.rank(text))
+    iso = max(scores, key=scores.get)
     alike = next((group for group in READ_TOGETHER if iso in group), {iso})
+    confidence = sum(scores.get(code, 0.0) for code in alike)
+    if confidence <= MIN_CONFIDENCE:
+        log.debug(
+            "language: low confidence (%s script, best guess %s at %.2f)",
+            script,
+            iso,
+            confidence,
+        )
+        return FALLBACK if script == LATIN else reading
     found = LANGUAGE_SEPARATOR.join(code for code in candidates if ISO[code] in alike)
     log.debug("language: %s (%s script)", found, script)
     return found
@@ -88,9 +103,12 @@ def detect(side: pages.Detection, installed: set[str]) -> str:
 
 @functools.cache
 def language_identifier() -> langid.LanguageIdentifier:
-    """py3langid's identifier, its model loaded once (a quarter second);
-    this module's own, as set_languages changes it."""
-    return langid.LanguageIdentifier.from_model_file(langid.MODEL_FILE)
+    """Return a cached py3langid identifier with normalized probabilities.
+
+    Loading the model takes about a quarter second. The instance is private
+    to this module because set_languages mutates it.
+    """
+    return langid.LanguageIdentifier.from_model_file(langid.MODEL_FILE, norm_probs=True)
 
 
 def page_script(report: str | None) -> str | None:

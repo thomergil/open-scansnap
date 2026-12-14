@@ -71,6 +71,30 @@ class DetectTest(unittest.TestCase):
             with self.subTest(osd=osd):
                 self.assertEqual(self.detect(osd, "Aan")[0], languages.FALLBACK)
 
+    def test_low_confidence_falls_back(self):
+        # OCR noise from a nearly blank page
+        noise = "So CU <> 200 200 . 200 919000 €'S96LBLOL 6L8 s"
+        for osd in (None, report("Latin")):
+            with self.subTest(osd=osd):
+                self.assertEqual(self.detect(osd, noise)[0], languages.FALLBACK)
+
+    def test_a_language_read_together_is_named_without_its_partner(self):
+        # Indonesian and Malay are read together; either may be installed alone
+        indonesian = (
+            "Semua orang dilahirkan merdeka dan mempunyai martabat dan hak-hak "
+            "yang sama. Mereka dikaruniai akal dan hati nurani."
+        )
+        malay = (
+            "Semua manusia dilahirkan bebas dan samarata dari segi kemuliaan "
+            "dan hak-hak. Mereka mempunyai pemikiran dan perasaan hati."
+        )
+        for text, language in ((indonesian, "ind"), (malay, "msa")):
+            with self.subTest(language=language):
+                found, _ = self.detect(
+                    report("Latin"), text, installed={"eng", language, "osd"}
+                )
+                self.assertEqual(found, language)
+
     def test_text_tells_when_the_script_cannot(self):
         # Tesseract names no script on a page with little text; reading it
         # can still tell the language
