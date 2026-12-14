@@ -1,5 +1,8 @@
-"""Paint out show-through: the print on the other side of the sheet, seen or
-soaked through the paper.
+"""Remove show-through: print from the other side of the sheet that is
+visible through the paper or has soaked through it.
+
+`find_paint` finds where show-through appears and the paper color to paint
+over it; `Paint.apply` applies that paint to the side.
 
 The scanner reads both sides of every sheet, so the other side's print is
 known. The back is the front mirrored left to right; phase correlation
@@ -30,6 +33,7 @@ scans of duplex printed documents" (IEEE Transactions on Image Processing,
 """
 
 import logging
+from dataclasses import dataclass
 
 import numpy as np
 from PIL import Image
@@ -65,14 +69,35 @@ DARKEST_INK = 99
 PERIOD_MM = 0.3
 
 
-def clean(side: Image.Image, other: Image.Image, dpi: int) -> Image.Image:
-    """side with other's print coming through painted out (both cropped to
-    the sheet, scanned at dpi; other is the sheet's other side as
-    scanned)."""
+@dataclass(frozen=True)
+class Paint:
+    """Paint that covers show-through on a side.
+
+    pixels is an RGBA image of the side's size: painted pixels are opaque
+    in the paint color, all others are transparent.
+    """
+
+    pixels: Image.Image
+
+    def apply(self, side: Image.Image) -> Image.Image:
+        """Return side as RGB with the painted pixels replaced."""
+        rgb = np.array(side.convert("RGB"))
+        pixels = np.asarray(self.pixels)
+        painted = pixels[:, :, 3] == 255
+        rgb[painted] = pixels[:, :, :3][painted]
+        return Image.fromarray(rgb, "RGB")
+
+
+def find_paint(side: Image.Image, other: Image.Image, dpi: int) -> Paint | None:
+    """Find show-through from other on side and the paint to cover it.
+
+    Both images are cropped to the sheet and scanned at dpi; other is the
+    sheet's other side, unmirrored. Return None if nothing shows through.
+    """
     gray = np.asarray(side.convert("L"), dtype=np.float64)
     other_gray = np.asarray(other.convert("L"), dtype=np.float64)
     if gray.min() == gray.max() or other_gray.min() == other_gray.max():
-        return side  # one tone: nothing on it, or nothing to come through
+        return None  # a uniform image has no marks
     height = min(gray.shape[0], other_gray.shape[0])
     width = min(gray.shape[1], other_gray.shape[1])
     here = gray[:height, :width]
@@ -95,7 +120,7 @@ def clean(side: Image.Image, other: Image.Image, dpi: int) -> Image.Image:
     # the other side's marks, blurred edges included, as this side sees them
     other_ink = aligned < other_paper - sheet.NOISE_SIGMAS * other_noise
     if not other_ink.any():
-        return side
+        return None
 
     # this side's marks, each with its soft edge: what joins a mark and still
     # stands out from the paper's noise (hysteresis thresholding)
@@ -106,7 +131,7 @@ def clean(side: Image.Image, other: Image.Image, dpi: int) -> Image.Image:
         own_ink[:height, :width], structure=pages.EIGHT_NEIGHBORS
     )
     if not count:
-        return side
+        return None
     numbers = np.arange(count + 1)
     size = ndimage.sum_labels(np.ones_like(here), marks, numbers)
     on = ndimage.sum_labels(other_ink, marks, numbers)
@@ -154,7 +179,7 @@ def clean(side: Image.Image, other: Image.Image, dpi: int) -> Image.Image:
         other_ink & ~own_ink[:height, :width]
     )
     if not through.any():
-        return side
+        return None
     log.debug(
         "show-through: %d of %d marks, %.2f%% of the side; shift %s",
         int(coming_through.sum()),
@@ -165,7 +190,10 @@ def clean(side: Image.Image, other: Image.Image, dpi: int) -> Image.Image:
     rgb = np.asarray(side.convert("RGB"), dtype=np.float64).copy()
     # the paper's color from paper alone: not from the show-through itself
     rgb[through] = pages.paper_background(rgb, ~own_ink & ~through)[through]
-    return Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8), "RGB")
+    pixels = np.zeros((*gray.shape, 4), dtype=np.uint8)
+    pixels[through, :3] = np.clip(rgb[through], 0, 255).astype(np.uint8)
+    pixels[through, 3] = 255
+    return Paint(Image.fromarray(pixels, "RGBA"))
 
 
 def _paper(gray: np.ndarray) -> tuple[float, float]:

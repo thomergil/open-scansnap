@@ -318,9 +318,14 @@ def assemble(
         # remove it on some page: both sides as the paper has them
         if len(images) == SIDES_PER_SHEET and options.show_through != ShowThrough.KEEP:
             front, back = images
+
+            def cleaned(side: Image.Image, other: Image.Image) -> Image.Image:
+                paint = showthrough.find_paint(side, other, dpi)
+                return side if paint is None else paint.apply(side)
+
             both = [
-                SheetSide(front, showthrough.clean(front, back, dpi)),
-                SheetSide(back, showthrough.clean(back, front, dpi)),
+                SheetSide(front, cleaned(front, back)),
+                SheetSide(back, cleaned(back, front)),
             ]
         else:
             both = [SheetSide(image) for image in images]

@@ -131,10 +131,11 @@ class AssembleTest(unittest.TestCase):
         returned."""
         cleaned = []
 
-        def clean(side, other, dpi):
-            out = side.copy()  # what clean made, not its input
-            cleaned.append(out)
-            return out
+        class FakePaint:
+            def apply(self, side):
+                out = side.copy()  # A new image, distinct from the input.
+                cleaned.append(out)
+                return out
 
         options = replace(
             config.default_options(), mode=mode, remove_blank=False, searchable=False
@@ -144,7 +145,7 @@ class AssembleTest(unittest.TestCase):
         pages_dir = self.tmp / "pages"
         pages_dir.mkdir(exist_ok=True)
         with (
-            mock.patch.object(showthrough, "clean", side_effect=clean),
+            mock.patch.object(showthrough, "find_paint", return_value=FakePaint()),
             mock.patch.object(pages, "text_tilt", return_value=None) as measured,
         ):
             job.assemble(self.sides, pages_dir, options, None, choices, model=IX500)
@@ -250,13 +251,22 @@ class AssembleTest(unittest.TestCase):
     def test_cleaned_sides_and_their_turns_are_what_is_stored(self):
         cleaned = {}
 
-        def clean(side, other, dpi):
-            out = side.copy()  # a new image: what clean made, not its input
-            cleaned[id(out)] = (side, other)
-            return out
+        class FakePaint:
+            def __init__(self, side, other):
+                self._side, self._other = side, other
+
+            def apply(self, side):
+                out = side.copy()  # A new image, distinct from the input.
+                cleaned[id(out)] = (self._side, self._other)
+                return out
+
+        def find_paint(side, other, dpi):
+            return FakePaint(side, other)
 
         with (
-            mock.patch.object(showthrough, "clean", side_effect=clean) as clean_calls,
+            mock.patch.object(
+                showthrough, "find_paint", side_effect=find_paint
+            ) as find_paint_calls,
             mock.patch.object(job, "sheet_turns", return_value=[90, 270]) as turns,
             mock.patch.object(
                 job, "prepare_side", side_effect=job.prepare_side
@@ -264,7 +274,7 @@ class AssembleTest(unittest.TestCase):
         ):
             self.assemble()
         (front, back, _), (back_again, front_again, _) = (
-            c.args for c in clean_calls.call_args_list
+            c.args for c in find_paint_calls.call_args_list
         )
         # each side is cleaned of the other side as scanned; both, as scanned
         # and cleaned, go to be stored (SheetSide.prepared picks), and the
@@ -310,7 +320,9 @@ class AssembleTest(unittest.TestCase):
                 mock.patch.object(pages, "text_tilt", return_value=math.radians(1)),
                 mock.patch.object(job, "prepare_side", side_effect=prepare_side),
                 mock.patch.object(  # cleaned as the side itself: equal pixels
-                    showthrough, "clean", side_effect=lambda side, *_: side.copy()
+                    showthrough,
+                    "find_paint",
+                    return_value=mock.Mock(apply=lambda side: side.copy()),
                 ),
             ):
                 job.assemble(self.sides, self.tmp, options, model=IX500)
@@ -410,11 +422,11 @@ class AssembleTest(unittest.TestCase):
 
     def test_steps_switched_off_are_not_run(self):
         with (
-            mock.patch.object(showthrough, "clean") as clean,
+            mock.patch.object(showthrough, "find_paint") as find_paint,
             mock.patch.object(job, "sheet_turns") as turns,
         ):
             self.assemble(show_through=ShowThrough.KEEP, upright=False)
-        clean.assert_not_called()
+        find_paint.assert_not_called()
         turns.assert_not_called()
 
 
