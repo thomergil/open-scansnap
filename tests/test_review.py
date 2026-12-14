@@ -128,7 +128,7 @@ class StoreTest(StoredScan):
         scanned = self.tmp / "page0001.tif"
         Image.fromarray(noise).save(scanned, dpi=(DPI, DPI))
         recipe = job.Recipe(None, None, None, self.options, "eng")
-        review.store_side(
+        review.keep_side(
             folder, scanned, job.SideResult(1, None, job.BLANK, None, recipe)
         )
         with Image.open(folder / review.SIDES / "0001.png") as kept:

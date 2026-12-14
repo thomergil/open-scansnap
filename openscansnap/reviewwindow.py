@@ -174,7 +174,7 @@ class ReviewWindow(NSObject):
         self = objc.super(ReviewWindow, self).init()  # noqa: PLW0642 - PyObjC's init pattern
         self.store, self.monitor, self.set_after_scan = store, watcher, set_after_scan
         self.scan: review.Scan | None = None
-        self.pending: dict[int, job.Choice | None] = {}  # side: its new choice
+        self.pending: dict[int, job.Choice] = {}  # side: its new choice
         self.thumbs: dict[int, NSImage] = {}
         self.updating: Future | None = None
         # closed by the user (a minimized window is open), from close until
@@ -484,9 +484,8 @@ class ReviewWindow(NSObject):
         return TEXT["blank_heading"]
 
     @objc.python_method
-    def choice_title(self, choice: job.Choice | None) -> str:
-        value = choice if choice is not None else self.scan.options.mode
-        return CHOICES.get(value, AS_SCANNED_TITLE)
+    def choice_title(self, choice: job.Choice) -> str:
+        return CHOICES.get(choice, AS_SCANNED_TITLE)
 
     @objc.python_method
     def selected(self) -> list[int]:
@@ -554,8 +553,7 @@ class ReviewWindow(NSObject):
             )
             self.show_status(TEXT["shown"])
             return
-        pending = self.pending[side.number]  # None: back to the scan's mode
-        choice = review.choice_of(pending or str(self.scan.options.mode))
+        choice = review.choice_of(self.pending[side.number])
         if choice == job.LEAVE_OUT:
             self.show_image(self.scan.side_image(side.number))
             self.show_status(TEXT["previewed_out"])
@@ -662,11 +660,7 @@ class ReviewWindow(NSObject):
         if not self.has_changes() or self.updating is not None:
             return
         choices = self.scan.choices()
-        for number, choice in self.pending.items():
-            if choice is None:
-                choices.pop(number, None)
-            else:
-                choices[number] = choice
+        choices.update(self.pending)
         # a side with no choice of its own comes out as it did: a remake
         # repeats Automatic's decisions
         if all(

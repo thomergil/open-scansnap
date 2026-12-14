@@ -164,15 +164,10 @@ class Store:
             for part in (SIDES, PAGES, THUMBS):
                 (new / part).mkdir(mode=files.PRIVATE_DIR)
             with ThreadPoolExecutor(WRITERS) as pool:  # map stops at the first failure
-                list(pool.map(store_side, repeat(new), batch.sides, assembled.sides))
-            scan = Scan(
-                new,
-                pdf,
-                time.time(),
-                options,
-                tuple(Side(r.number, r.mode, r.method, None) for r in assembled.sides),
-                batch.model,
-            )
+                kept = tuple(
+                    pool.map(keep_side, repeat(new), batch.sides, assembled.sides)
+                )
+            scan = Scan(new, pdf, time.time(), options, kept, batch.model)
             write(scan)
             folder = claim_folder(self.root, pdf.stem)
             new.rename(folder)  # onto the empty folder claimed
@@ -350,38 +345,27 @@ def staged(
     progress: job.Progress | None,
 ) -> job.Assembled:
     """The remade pages, thumbnails and record, in staging."""
-    for part in (PAGES, THUMBS):
-        (staging / part).mkdir(mode=files.PRIVATE_DIR)
+    made = staging / "made"  # as assemble makes them; recorded from there
+    for folder in (staging / PAGES, staging / THUMBS, made):
+        folder.mkdir(mode=files.PRIVATE_DIR)
     assembled = job.assemble(
-        sides,
-        staging / PAGES,
-        scan.options,
-        progress,
-        choices,
-        model=scan.model,
+        sides, made, scan.options, progress, choices, model=scan.model
     )
     if not assembled.pages:
         raise sane.ScanError("every page would be left out; the PDF stays as it is")
     with ThreadPoolExecutor(WRITERS) as pool:  # map stops at the first failure
-        list(
+        recorded = tuple(
             pool.map(
-                lambda result: thumbnail(
-                    result.page or scan.side_image(result.number),
-                    staging / THUMBS / THUMB_NAME.format(result.number),
+                lambda result: record_side(
+                    staging,
+                    result,
+                    scan.side_image(result.number),
+                    choices.get(result.number),
                 ),
                 assembled.sides,
             )
         )
-    write(
-        replace(
-            scan,
-            folder=staging,
-            sides=tuple(
-                Side(r.number, r.mode, r.method, choices.get(r.number))
-                for r in assembled.sides
-            ),
-        )
-    )
+    write(replace(scan, folder=staging, sides=recorded))
     return assembled
 
 
@@ -434,19 +418,27 @@ def pdf_may_exist(pdf: Path) -> bool:
     return False
 
 
-def store_side(folder: Path, side: Path, result: job.SideResult) -> None:
-    """The scanner's side (lossless), the side's page and its thumbnail."""
+def keep_side(folder: Path, side: Path, result: job.SideResult) -> Side:
+    """The scanner's side, kept losslessly, and the side recorded
+    (record_side)."""
+    kept = folder / SIDES / SIDE_NAME.format(result.number)
     with Image.open(side) as image:
-        image.save(
-            folder / SIDES / SIDE_NAME.format(result.number),
-            compress_level=PNG_COMPRESSION,
-            dpi=image.info.get("dpi"),
-        )
+        image.save(kept, compress_level=PNG_COMPRESSION, dpi=image.info.get("dpi"))
+    return record_side(folder, result, kept, None)
+
+
+def record_side(
+    folder: Path, result: job.SideResult, scanned: Path, choice: job.Choice | None
+) -> Side:
+    """result's page copied into folder's PAGES, its thumbnail in THUMBS (of
+    the page, or of scanned, the side as the scanner sent it, when it has
+    none), and the side's entry in the record."""
     page = None
     if result.page is not None:
         page = folder / PAGES / result.page.name
         shutil.copyfile(result.page, page)
-    thumbnail(page or side, folder / THUMBS / THUMB_NAME.format(result.number))
+    thumbnail(page or scanned, folder / THUMBS / THUMB_NAME.format(result.number))
+    return Side(result.number, result.mode, result.method, choice)
 
 
 def thumbnail(source: Path, target: Path) -> None:
@@ -455,14 +447,6 @@ def thumbnail(source: Path, target: Path) -> None:
         small = image.convert("L" if image.mode in ("1", "L") else "RGB")
         small.thumbnail((THUMB_PIXELS, THUMB_PIXELS), Image.Resampling.BOX)
         small.save(target)
-
-
-def options_of(recorded: dict, written: int, where: str) -> Options:
-    """The Options in recorded, a scan's settings in the settings format
-    written (at most config.FORMAT), read as the settings file is
-    (config.scan_options); where names the record in errors. Raises
-    config.ConfigError for a value no scan can have."""
-    return config.scan_options(recorded, written, where)
 
 
 def choice_of(value: str | None) -> job.Choice | None:
@@ -542,7 +526,7 @@ def read(folder: Path) -> Scan:
         folder,
         Path(record["pdf"]),
         made,
-        options_of(record["options"], written, str(folder / RECORD)),
+        config.scan_options(record["options"], written, str(folder / RECORD)),
         tuple(
             Side(
                 int(side["number"]),
