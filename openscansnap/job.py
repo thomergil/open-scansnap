@@ -42,6 +42,30 @@ Choice = ScanMode | str
 
 
 @dataclass(frozen=True)
+class Recipe:
+    """Everything needed to rebuild one side's page from the raw scan.
+
+    Applying the crop, show-through paint and levelling to the raw side, then
+    storing it with options, reproduces the page."""
+
+    # None when the scan does not crop (As scanned).
+    crop: sheet.Crop | None
+    # the text tilt measured on the cropped side, radians, counterclockwise;
+    # None: not measured, or level
+    tilt: float | None
+    # Quarter turn to make the side upright, in degrees clockwise. None means
+    # pages.prepare detects it while storing.
+    turn: int | None
+    # The scan's settings with this side's mode, remove_blank and language.
+    options: Options
+    # The language(s) detection told for this side, as job.language_of
+    # returns them; None when Automatic could not tell, and options.language
+    # is languages.FALLBACK. The PDF is read in the told ones
+    # (pdf_languages).
+    told: str | None
+
+
+@dataclass(frozen=True)
 class SheetSide:
     """One side of a sheet, cropped to its paper: as scanned, and with the
     other side's show-through removed (cleaned) when the scan removes it.
@@ -93,6 +117,7 @@ class SideResult:
     mode: pages.Mode | None  # how its page is stored; None: left out
     method: str  # why: how it was read, "blank", or "left out"
     page: Path | None  # its page, as the PDF stores it; None: left out
+    recipe: Recipe  # what made it
 
 
 @dataclass(frozen=True)
@@ -305,70 +330,26 @@ def assemble(
         sheet_sides = numbered[first : first + SIDES_PER_SHEET]
         numbers = [number for number, _ in sheet_sides]
         dpi = resolution(sheet_sides[0][1])
-        images = []
-        for number, side in sheet_sides:
-            with logs.for_side(number), Image.open(side) as image:
-                image = image.convert("RGB")
-                if options.straighten:
-                    image = sheet.find_crop(image, dpi, model.backing_beside).apply(
-                        image
-                    )
-                images.append(image)
-        # each side cleaned of the other's show-through, when the scan may
-        # remove it on some page: both sides as the paper has them
-        if len(images) == SIDES_PER_SHEET and options.show_through != ShowThrough.KEEP:
-            front, back = images
-
-            def cleaned(side: Image.Image, other: Image.Image) -> Image.Image:
-                paint = showthrough.find_paint(side, other, dpi)
-                return side if paint is None else paint.apply(side)
-
-            both = [
-                SheetSide(front, cleaned(front, back)),
-                SheetSide(back, cleaned(back, front)),
-            ]
-        else:
-            both = [SheetSide(image) for image in images]
-        # Turn each side level by its text: paper can feed in at a slant of
-        # its own, and the edges, which can run off the scan or be lost
-        # against the backing, straightened it only roughly. As scanned
-        # keeps every side whole, whatever a side's choice; a side without
-        # text keeps the edges' turn.
-        tilts: list[float | None] = [None] * len(both)
-        for index, number in enumerate(numbers):
-            if not (
-                options.straighten
-                and side_options(settings, choices.get(number)).level_text
-            ):
-                continue
-            with logs.for_side(number):
-                tilt = text_turn(both[index].deciding)
-            if tilt is not None:
-                tilts[index] = tilt
-                both[index] = both[index].turned_level(tilt, pages.edge_band(dpi))
-        detections = [pages.Detection(side.deciding, dpi) for side in both]
-        told = [language_of(side, options, installed) for side in detections]
-        side_languages = [language or languages.FALLBACK for language in told]
-        turns: list[int | None] = [None] * len(both)
-        if options.upright and len(both) == SIDES_PER_SHEET:
-            turns = sheet_turns(detections, side_languages)
-        elif options.upright:  # one side: turned here, from its own detection
-            turns = [pages.orientation(detections[0], side_languages[0]) or 0]
-        for number, side, turn, language, tilt, language_told in zip(
-            numbers, both, turns, side_languages, tilts, told
-        ):
-            choice = choices.get(number)
-            if choice == LEAVE_OUT:
+        measured = measure_sheet(
+            [side for _, side in sheet_sides],
+            numbers[0],
+            dpi,
+            settings,
+            installed,
+            choices,
+            model,
+        )
+        for number, one in zip(numbers, measured):
+            if choices.get(number) == LEAVE_OUT:
                 log.info("side %d: left out, as chosen", number)
-                results.append(SideResult(number, None, LEFT_OUT, None))
+                results.append(SideResult(number, None, LEFT_OUT, None, one.recipe))
                 continue
-            chosen = replace(side_options(settings, choice), language=language)
             with logs.for_side(number):
-                result = prepare_side(side, dpi, chosen, pages_dir, number, turn, tilt)
+                result = store_side(one.side, one.recipe, dpi, pages_dir, number)
             results.append(result)
             if result.page is not None:
                 saved.append(result.page)
-                told_saved.append(language_told)
+                told_saved.append(one.recipe.told)
         log.info(
             "sheet %d of %d: %.1f s",
             first // SIDES_PER_SHEET + 1,
@@ -449,34 +430,130 @@ def sheet_turns(sides: list[pages.Detection], side_languages: list[str]) -> list
     return [front or 0, back or 0]
 
 
-def prepare_side(
-    side: SheetSide,
-    dpi: int,
-    options: Options,
-    pages_dir: Path,
+def levelled(
+    side: SheetSide, tilt: float | None, options: Options, dpi: int
+) -> SheetSide:
+    """Undo the text tilt if one was measured and options level text.
+
+    Shared by the scan and review so both level sides identically."""
+    if tilt is not None and options.level_text:
+        return side.turned_level(tilt, pages.edge_band(dpi))
+    return side
+
+
+@dataclass(frozen=True)
+class Measured:
+    """A measured side, ready to store, with its paint and recipe."""
+
+    side: SheetSide  # cropped, cleaned and levelled as the scan asks
+    paint: showthrough.Paint | None
+    recipe: Recipe
+
+
+def measure_sheet(
+    sheet_sides: list[Path],
     number: int,
-    turn: int | None,
-    tilt: float | None = None,
+    dpi: int,
+    settings: Options,
+    installed: set[str],
+    choices: Mapping[int, Choice],
+    model: sane.Model,
+) -> list[Measured]:
+    """One sheet's sides (sheet_sides, front then back, scanned at dpi),
+    measured: cropped to their paper, cleaned of each other's show-through
+    and turned upright together, as far as options ask. number is the first
+    side's place in the scan, from 1; installed, choices and model are
+    job.assemble's."""
+    options = settings.in_effect()  # per side: its own mode's
+    images: list[Image.Image] = []
+    crops: list[sheet.Crop | None] = []
+    for side_number, side in enumerate(sheet_sides, number):
+        with logs.for_side(side_number), Image.open(side) as image:
+            image = image.convert("RGB")
+            crop = None
+            if options.straighten:
+                crop = sheet.find_crop(image, dpi, model.backing_beside)
+                image = crop.apply(image)
+            images.append(image)
+            crops.append(crop)
+    # Measure show-through from the uncleaned images of both sides.
+    paints: list[showthrough.Paint | None] = [None] * len(images)
+    if len(images) == SIDES_PER_SHEET and options.show_through != ShowThrough.KEEP:
+        front, back = images
+        paints = [
+            showthrough.find_paint(front, back, dpi),
+            showthrough.find_paint(back, front, dpi),
+        ]
+        both = [
+            SheetSide(image, image if paint is None else paint.apply(image))
+            for image, paint in zip(images, paints)
+        ]
+    else:
+        both = [SheetSide(image) for image in images]
+    # Turn each side level by its text: paper can feed in at a slant of its
+    # own, and the edges, which can run off the scan or be lost against the
+    # backing, straightened it only roughly. As scanned keeps every side
+    # whole, whatever a side's choice; a side without text keeps the edges'
+    # turn.
+    chosen = [
+        side_options(settings, choices.get(side_number))
+        for side_number in range(number, number + len(both))
+    ]
+    tilts: list[float | None] = [None] * len(both)
+    for index, side_number in enumerate(range(number, number + len(both))):
+        if not (options.straighten and chosen[index].level_text):
+            continue
+        with logs.for_side(side_number):
+            tilt = text_turn(both[index].deciding)
+        if tilt is not None:
+            tilts[index] = tilt
+            both[index] = levelled(both[index], tilt, chosen[index], dpi)
+    detections = [pages.Detection(side.deciding, dpi) for side in both]
+    told = [language_of(side, options, installed) for side in detections]
+    side_languages = [language or languages.FALLBACK for language in told]
+    turns: list[int | None] = [None] * len(both)
+    if options.upright and len(both) == SIDES_PER_SHEET:
+        turns = sheet_turns(detections, side_languages)
+    elif options.upright:  # one-sided sheet
+        turns = [pages.orientation(detections[0], side_languages[0]) or 0]
+    return [
+        Measured(
+            side,
+            paint,
+            Recipe(crop, tilt, turn, replace(its, language=language), language_told),
+        )
+        for side, paint, crop, tilt, turn, language, language_told, its in zip(
+            both, paints, crops, tilts, turns, side_languages, told, chosen
+        )
+    ]
+
+
+def store_side(
+    side: SheetSide, recipe: Recipe, dpi: int, pages_dir: Path, number: int
 ) -> SideResult:
-    """The side's page (SheetSide.prepared), saved to pages_dir, or none
-    when it is blank. tilt, the turn its text was levelled by (radians),
-    is only logged."""
-    page = side.prepared(dpi, options, turn)
+    """Prepare the side's page and save it to pages_dir, unless blank."""
+    page = side.prepared(dpi, recipe.options, recipe.turn)
     if page is None:
         log.info("side %d: blank, dropped", number)
-        return SideResult(number, None, BLANK, None)
+        return SideResult(number, None, BLANK, None, recipe)
     log.info(
         "side %d: %s (%s, %.0f words read), read in %s, turned %d°%s",
         number,
         page.mode,
         page.method,
         page.readable_words,
-        options.language,
-        turn or 0,
-        "" if tilt is None else f", text levelled by {math.degrees(tilt):.2f}°",
+        recipe.options.language,
+        recipe.turn or 0,
+        ""
+        if recipe.tilt is None
+        else f", text levelled by {math.degrees(recipe.tilt):.2f}°",
     )
     return SideResult(
-        number, page.mode, page.method, pdf.save_page(page, pages_dir, number)
+        number,
+        page.mode,
+        page.method,
+        pdf.save_page(page, pages_dir, number),
+        recipe,
     )
 
 

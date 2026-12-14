@@ -198,7 +198,8 @@ class AssembleTest(unittest.TestCase):
             ):
                 options = replace(default, show_through=show_through, mode=mode)
                 side = job.SheetSide(plain, cleaned)
-                job.prepare_side(side, DPI, options, self.tmp, 1, None)
+                recipe = job.Recipe(None, None, None, options, None)
+                job.store_side(side, recipe, DPI, self.tmp, 1)
                 prepare.assert_called_once()
                 self.assertIs(prepare.call_args.args[0], decides)
                 self.assertIs(prepare.call_args.kwargs.get("print_from"), print_from)
@@ -215,7 +216,8 @@ class AssembleTest(unittest.TestCase):
         options = replace(config.default_options(), language="eng")
         self.assertIsNotNone(pages.prepare(soaked, DPI, options))  # as scanned
         side = job.SheetSide(soaked, clean)
-        result = job.prepare_side(side, DPI, options, self.tmp, 2, 0)
+        recipe = job.Recipe(None, None, 0, options, "eng")
+        result = job.store_side(side, recipe, DPI, self.tmp, 2)
         self.assertIsNone(result.page)
 
     @unittest.skipUnless(bundle.leptonica(), "needs Leptonica")
@@ -269,7 +271,7 @@ class AssembleTest(unittest.TestCase):
             ) as find_paint_calls,
             mock.patch.object(job, "sheet_turns", return_value=[90, 270]) as turns,
             mock.patch.object(
-                job, "prepare_side", side_effect=job.prepare_side
+                job, "store_side", side_effect=job.store_side
             ) as prepare,
         ):
             self.assemble()
@@ -290,7 +292,7 @@ class AssembleTest(unittest.TestCase):
             [side.image for side in turns.call_args.args[0]],
             [side.cleaned for side in stored],
         )
-        self.assertEqual([c.args[5] for c in prepare.call_args_list], [90, 270])
+        self.assertEqual([c.args[1].turn for c in prepare.call_args_list], [90, 270])
 
     def test_text_turns_the_side_as_scanned_and_as_cleaned_alike(self):
         # a black and white page's ink comes from the side as scanned, its
@@ -301,12 +303,10 @@ class AssembleTest(unittest.TestCase):
         for show_through in ShowThrough:
             got = []
 
-            def prepare_side(
-                side, dpi, options, pages_dir, number, turn, tilt=None, got=got
-            ):
+            def store_side(side, recipe, dpi, pages_dir, number, got=got):
                 got.append(side)
                 page = pages_dir / f"{number}.png"
-                return job.SideResult(number, pages.Mode.LINEART, "otsu", page)
+                return job.SideResult(number, pages.Mode.LINEART, "otsu", page, recipe)
 
             options = replace(
                 config.default_options(),
@@ -318,7 +318,7 @@ class AssembleTest(unittest.TestCase):
             with (
                 self.subTest(show_through=show_through),
                 mock.patch.object(pages, "text_tilt", return_value=math.radians(1)),
-                mock.patch.object(job, "prepare_side", side_effect=prepare_side),
+                mock.patch.object(job, "store_side", side_effect=store_side),
                 mock.patch.object(  # cleaned as the side itself: equal pixels
                     showthrough,
                     "find_paint",
@@ -349,15 +349,15 @@ class AssembleTest(unittest.TestCase):
     def test_each_side_is_read_in_its_language_and_the_pdf_in_all(self):
         read_in = []
 
-        def prepare_side(side, dpi, options, pages_dir, number, turn, tilt=None):
-            read_in.append(options.language)
+        def store_side(side, recipe, dpi, pages_dir, number):
+            read_in.append(recipe.options.language)
             page = pages_dir / f"{number}.png"
-            return job.SideResult(number, pages.Mode.LINEART, "otsu", page)
+            return job.SideResult(number, pages.Mode.LINEART, "otsu", page, recipe)
 
         with (
             mock.patch.object(job, "language_of", side_effect=["nld", "deu+eng"]),
             mock.patch.object(job, "sheet_turns", return_value=[0, 0]) as turns,
-            mock.patch.object(job, "prepare_side", side_effect=prepare_side),
+            mock.patch.object(job, "store_side", side_effect=store_side),
             mock.patch.object(pdf, "write") as write,
         ):
             options = config.default_options()
@@ -406,7 +406,15 @@ class AssembleTest(unittest.TestCase):
         told = []
         with (
             mock.patch.object(
-                job, "prepare_side", return_value=job.SideResult(1, None, "blank", None)
+                job,
+                "store_side",
+                return_value=job.SideResult(
+                    1,
+                    None,
+                    "blank",
+                    None,
+                    job.Recipe(None, None, None, config.default_options(), None),
+                ),
             ),
             mock.patch.object(job, "language_of", return_value="eng"),
             mock.patch.object(job, "sheet_turns", return_value=[0, 0]),
@@ -447,7 +455,8 @@ class FinishKeepTest(unittest.TestCase):
         side.write_bytes(b"side")
         batch = job.Batch("scan", sides_dir, [side], stopped, IX500)
         page = self.tmp / "0001.jpg"
-        result = job.SideResult(1, pages.Mode.COLOR, "colorful", page)
+        recipe = job.Recipe(None, None, None, self.options, "eng")
+        result = job.SideResult(1, pages.Mode.COLOR, "colorful", page, recipe)
         assembled = job.Assembled([page], "eng", [result])
         with (
             mock.patch.object(job, "assemble", return_value=assembled),
@@ -483,7 +492,8 @@ class FinishKeepTest(unittest.TestCase):
         def assemble(sides, pages_dir, options, progress, *, model):
             page = Path(pages_dir) / "0001.jpg"
             Image.new("RGB", (85, 110), "white").save(page)
-            result = job.SideResult(1, pages.Mode.COLOR, "colorful", page)
+            recipe = job.Recipe(None, None, None, options, "eng")
+            result = job.SideResult(1, pages.Mode.COLOR, "colorful", page, recipe)
             return job.Assembled([page], "eng", [result])
 
         with (

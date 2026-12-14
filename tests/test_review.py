@@ -46,18 +46,21 @@ def keep(store: review.Store, tmp: Path, stem="scan_1", sides=2) -> review.Scan:
     made = tmp / stem
     (made / "sides").mkdir(parents=True)
     (made / "pages").mkdir()
+    options = replace(config.default_options(), language="eng")
+    recipe = job.Recipe(None, None, None, options, "eng")
     scanned, results = [], []
     for number in range(1, sides + 1):
         scanned.append(side(made / "sides" / f"page{number:04d}.tif", 200))
         if number < sides:
             page = made / "pages" / f"{number:04d}.jpg"
             Image.new("RGB", SIZE, "white").save(page, dpi=(DPI, DPI))
-            results.append(job.SideResult(number, pages.Mode.COLOR, "colorful", page))
+            results.append(
+                job.SideResult(number, pages.Mode.COLOR, "colorful", page, recipe)
+            )
         else:
-            results.append(job.SideResult(number, None, job.BLANK, None))
+            results.append(job.SideResult(number, None, job.BLANK, None, recipe))
     assembled = job.Assembled([r.page for r in results if r.page], "eng", results)
     batch = job.Batch(stem, made / "sides", scanned, None, IX500)
-    options = replace(config.default_options(), language="eng")
     pdf = tmp / f"{stem}.pdf"
     pdf.write_bytes(b"the first PDF")
     return store.keep(pdf, assembled, batch, options)
@@ -124,7 +127,10 @@ class StoreTest(StoredScan):
         noise = np.random.default_rng(0).integers(0, 256, (400, 300, 3), dtype=np.uint8)
         scanned = self.tmp / "page0001.tif"
         Image.fromarray(noise).save(scanned, dpi=(DPI, DPI))
-        review.store_side(folder, scanned, job.SideResult(1, None, job.BLANK, None))
+        recipe = job.Recipe(None, None, None, self.options, "eng")
+        review.store_side(
+            folder, scanned, job.SideResult(1, None, job.BLANK, None, recipe)
+        )
         with Image.open(folder / review.SIDES / "0001.png") as kept:
             self.assertEqual(kept.format, "PNG")
             np.testing.assert_array_equal(np.asarray(kept), noise)
