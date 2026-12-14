@@ -107,7 +107,8 @@ class AssembleTest(unittest.TestCase):
         )
         assembled = job.assemble(self.sides, pages_dir, options, model=IX500)
         path = self.tmp / "scan.pdf"
-        job.write_pdf(assembled, path, options)
+        path.touch()
+        job.make_pdf(assembled.pages, path)
         document = pypdfium2.PdfDocument(path)
         try:
             return [
@@ -270,9 +271,7 @@ class AssembleTest(unittest.TestCase):
                 showthrough, "find_paint", side_effect=find_paint
             ) as find_paint_calls,
             mock.patch.object(job, "sheet_turns", return_value=[90, 270]) as turns,
-            mock.patch.object(
-                job, "store_side", side_effect=job.store_side
-            ) as prepare,
+            mock.patch.object(job, "store_side", side_effect=job.store_side) as prepare,
         ):
             self.assemble()
         (front, back, _), (back_again, front_again, _) = (
@@ -361,10 +360,10 @@ class AssembleTest(unittest.TestCase):
             mock.patch.object(pdf, "write") as write,
         ):
             options = config.default_options()
-            job.write_pdf(
-                job.assemble(self.sides, self.tmp, options, model=IX500),
-                self.tmp,
-                options,
+            path = self.tmp / "scan.pdf"
+            path.touch()
+            job.make_pdf(
+                job.assemble(self.sides, self.tmp, options, model=IX500).pages, path
             )
         self.assertEqual(turns.call_args.args[1], ["nld", "deu+eng"])  # turned in them
         self.assertEqual(read_in, ["nld", "deu+eng"])
@@ -385,7 +384,7 @@ class AssembleTest(unittest.TestCase):
         self.assertEqual(
             (back.mode, back.method, back.page), (None, job.LEFT_OUT, None)
         )
-        self.assertEqual(assembled.pages, [front.page])
+        self.assertEqual(assembled.pages, [front])
 
     def test_a_blank_side_given_a_mode_is_kept(self):
         blank = self.tmp / "blank.tif"
@@ -457,11 +456,11 @@ class FinishKeepTest(unittest.TestCase):
         page = self.tmp / "0001.jpg"
         recipe = job.Recipe(None, None, None, self.options, "eng")
         result = job.SideResult(1, pages.Mode.COLOR, "colorful", page, recipe)
-        assembled = job.Assembled([page], "eng", [result])
+        assembled = job.Assembled([result])
         with (
             mock.patch.object(job, "assemble", return_value=assembled),
             mock.patch.object(
-                job, "write_pdf", side_effect=lambda a, p, o: p.write_bytes(b"%PDF")
+                pdf, "write", side_effect=lambda pages, p, o: p.write_bytes(b"%PDF")
             ),
         ):
             path = job.finish(batch, self.out, self.options, None, keep)
@@ -494,12 +493,12 @@ class FinishKeepTest(unittest.TestCase):
             Image.new("RGB", (85, 110), "white").save(page)
             recipe = job.Recipe(None, None, None, options, "eng")
             result = job.SideResult(1, pages.Mode.COLOR, "colorful", page, recipe)
-            return job.Assembled([page], "eng", [result])
+            return job.Assembled([result])
 
         with (
             mock.patch.object(job, "assemble", side_effect=assemble),
             mock.patch.object(
-                job, "write_pdf", side_effect=lambda a, p, o: p.write_bytes(b"%PDF")
+                pdf, "write", side_effect=lambda pages, p, o: p.write_bytes(b"%PDF")
             ),
         ):
             path = job.finish(

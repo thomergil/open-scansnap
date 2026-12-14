@@ -14,7 +14,7 @@ import numpy as np
 import pypdfium2
 from PIL import Image, ImageDraw
 
-from openscansnap import config, files, job, pages, review, sane
+from openscansnap import config, files, job, pages, pdf, review, sane
 from openscansnap.options import ScanMode, ShowThrough
 
 DPI = 300
@@ -59,7 +59,7 @@ def keep(store: review.Store, tmp: Path, stem="scan_1", sides=2) -> review.Scan:
             )
         else:
             results.append(job.SideResult(number, None, job.BLANK, None, recipe))
-    assembled = job.Assembled([r.page for r in results if r.page], "eng", results)
+    assembled = job.Assembled(results)
     batch = job.Batch(stem, made / "sides", scanned, None, IX500)
     pdf = tmp / f"{stem}.pdf"
     pdf.write_bytes(b"the first PDF")
@@ -308,15 +308,15 @@ class StoreTest(StoredScan):
         )
 
 
-class RemakeTest(StoredScan):
+class MakePdfTest(StoredScan):
     def test_the_pdf_is_made_again_as_chosen(self):
         kept = self.keep()
         kept.pdf.chmod(0o640)  # the user's own permissions (not a new file's): kept
         choices = {1: job.LEAVE_OUT, 2: ScanMode.COLOR}  # the blank side brought back
-        with mock.patch.object(job, "write_pdf", side_effect=write_pdf) as written:
-            self.assertEqual(self.store.remake(kept, choices), kept.pdf)
+        with mock.patch.object(pdf, "write", side_effect=write_pdf) as written:
+            self.assertEqual(self.store.make_pdf(kept, choices), kept.pdf)
         self.assertEqual(kept.pdf.read_bytes(), b"one page")
-        self.assertEqual(len(written.call_args.args[0].pages), 1)
+        self.assertEqual(len(written.call_args.args[0]), 1)
         again = self.store.latest()
         self.assertEqual([s.mode for s in again.sides], [None, pages.Mode.COLOR])
         self.assertEqual(again.choices(), choices)
@@ -333,19 +333,17 @@ class RemakeTest(StoredScan):
     def test_every_page_left_out_changes_nothing(self):
         kept = self.keep()
         with self.assertRaisesRegex(sane.ScanError, "every page would be left out"):
-            self.store.remake(kept, {1: job.LEAVE_OUT, 2: job.LEAVE_OUT})
+            self.store.make_pdf(kept, {1: job.LEAVE_OUT, 2: job.LEAVE_OUT})
         self.assertEqual(kept.pdf.read_bytes(), b"the first PDF")
         self.assertEqual(self.store.latest().choices(), {})
 
     def test_a_failed_pdf_leaves_the_first_and_says_why_in_a_line(self):
         kept = self.keep()
         with (
-            mock.patch.object(
-                job, "write_pdf", side_effect=OSError(28, "No space left")
-            ),
+            mock.patch.object(pdf, "write", side_effect=OSError(28, "No space left")),
             self.assertRaisesRegex(sane.ScanError, "^\\[Errno 28\\] No space left$"),
         ):
-            self.store.remake(kept, {2: ScanMode.GRAY})
+            self.store.make_pdf(kept, {2: ScanMode.GRAY})
         self.assertEqual(kept.pdf.read_bytes(), b"the first PDF")
         self.assertIsNotNone(self.store.latest().page(1))
 
@@ -356,7 +354,7 @@ class RemakeTest(StoredScan):
             mock.patch.object(review, "thumbnail", side_effect=OSError("disk full")),
             self.assertRaises(sane.ScanError),
         ):
-            self.store.remake(kept, {2: ScanMode.GRAY})
+            self.store.make_pdf(kept, {2: ScanMode.GRAY})
         self.assertEqual(kept.pdf.read_bytes(), b"the first PDF")
         self.assertEqual(kept.thumbnail(1).read_bytes(), before)
         self.assertEqual(self.store.latest().choices(), {})
@@ -365,7 +363,7 @@ class RemakeTest(StoredScan):
         kept = self.keep()
         kept.pdf.rename(self.tmp / "renamed.pdf")
         with self.assertRaisesRegex(sane.ScanError, "moved or deleted"):
-            self.store.remake(kept, {2: ScanMode.GRAY})
+            self.store.make_pdf(kept, {2: ScanMode.GRAY})
         self.assertFalse(kept.pdf.exists())  # not made again where it was
 
     def test_a_pdf_replaced_by_a_link_is_not_made_again(self):
@@ -374,10 +372,10 @@ class RemakeTest(StoredScan):
         kept.pdf.rename(moved)
         kept.pdf.symlink_to(moved)
         with (
-            mock.patch.object(job, "write_pdf", side_effect=write_pdf),
+            mock.patch.object(pdf, "write", side_effect=write_pdf),
             self.assertRaisesRegex(sane.ScanError, "moved or deleted"),
         ):
-            self.store.remake(kept, {2: ScanMode.GRAY})
+            self.store.make_pdf(kept, {2: ScanMode.GRAY})
         self.assertTrue(kept.pdf.is_symlink())
         self.assertEqual(moved.read_bytes(), b"the first PDF")
 
@@ -388,12 +386,12 @@ class RemakeTest(StoredScan):
                 pages_before = self.contents(kept.folder / review.PAGES)
                 thumbs_before = self.contents(kept.folder / review.THUMBS)
                 with (
-                    mock.patch.object(job, "write_pdf", side_effect=write_pdf),
+                    mock.patch.object(pdf, "write", side_effect=write_pdf),
                     self.failing(kept, fails_at),
                     self.assertLogs("openscansnap.review", "ERROR"),
                     self.assertRaises(job.PdfSaved) as raised,
                 ):
-                    self.store.remake(kept, {2: ScanMode.GRAY})
+                    self.store.make_pdf(kept, {2: ScanMode.GRAY})
                 self.assertEqual(raised.exception.path, kept.pdf)
                 self.assertEqual(kept.pdf.read_bytes(), b"one page")  # updated
                 # the review as it was: its record, pages and thumbnails
@@ -430,8 +428,8 @@ class RemakeTest(StoredScan):
         return mock.patch.object(Path, "rename", failing_rename)
 
 
-def write_pdf(assembled, path, options):
-    path.write_bytes(b"one page" if len(assembled.pages) == 1 else b"pages")
+def write_pdf(pages, path, options):
+    path.write_bytes(b"one page" if len(pages) == 1 else b"pages")
 
 
 @unittest.skipUnless(shutil.which(pages.TESSERACT), "needs Tesseract")
@@ -514,7 +512,7 @@ class RealPdfTest(StoredScan):
     def test_a_remade_pdf_has_the_pages_chosen(self):
         kept = self.keep()  # both sides blank: an even gray
         options = replace(self.options, searchable=False)
-        self.store.remake(replace(kept, options=options), {2: ScanMode.GRAY})
+        self.store.make_pdf(replace(kept, options=options), {2: ScanMode.GRAY})
         document = pypdfium2.PdfDocument(kept.pdf)
         try:
             self.assertEqual(len(document), 1)  # the side given a mode, though blank

@@ -19,7 +19,7 @@ from pathlib import Path
 from ocrmypdf.exceptions import ExitCodeException
 from PIL import Image
 
-from . import languages, logs, pages, pdf, sane, sheet, showthrough
+from . import files, languages, logs, pages, pdf, sane, sheet, showthrough
 from .options import LANGUAGE_SEPARATOR, Options, ScanMode, ShowThrough
 
 OUTPUT_NAME = "scan_%Y-%m-%d_%H%M%S"
@@ -124,9 +124,12 @@ class SideResult:
 class Assembled:
     """A batch's pages, ready to become its PDF."""
 
-    pages: list[Path]  # in order
-    languages: str  # every language read, joined by LANGUAGE_SEPARATOR
     sides: list[SideResult]  # one per side, in order
+
+    @property
+    def pages(self) -> list[SideResult]:
+        """The non-blank sides, in PDF order."""
+        return [side for side in self.sides if side.page is not None]
 
 
 class Cancelled(sane.ScanError):
@@ -243,7 +246,7 @@ def _finish(
                 path = claim_path(out_dir, stem)
                 try:
                     with logs.timed(log, "writing the PDF"):
-                        write_pdf(assembled, path, options)
+                        make_pdf(assembled.pages, path)
                 except BaseException:
                     path.unlink()
                     raise
@@ -273,10 +276,19 @@ def _finish(
     return path
 
 
-def write_pdf(assembled: Assembled, path: Path, options: Options) -> None:
-    """The PDF of assembled's pages at path, its text read in every language
-    the pages were read in."""
-    pdf.write(assembled.pages, path, replace(options, language=assembled.languages))
+def make_pdf(pages: list[SideResult], path: Path) -> None:
+    """Write pages to a PDF that atomically replaces the existing file path.
+
+    OCR uses every language told on the pages (pdf_languages)."""
+    # Pages differ only in mode, remove_blank and language, so the first
+    # page's options decide the other PDF settings.
+    options = replace(
+        pages[0].recipe.options,
+        language=pdf_languages([page.recipe.told for page in pages]),
+    )
+    files.replace_with(
+        path, lambda new: pdf.write([page.page for page in pages], new, options)
+    )
 
 
 def describe(error: Exception) -> str:
@@ -316,8 +328,7 @@ def assemble(
     found."""
     choices = choices or {}
     settings, options = options, options.in_effect()  # per side: its own mode's
-    saved, results = [], []
-    told_saved: list[str | None] = []  # the languages told on pages saved
+    results = []
     installed = (
         set(pages.installed_languages()) if options.automatic_language else set()
     )
@@ -347,16 +358,13 @@ def assemble(
             with logs.for_side(number):
                 result = store_side(one.side, one.recipe, dpi, pages_dir, number)
             results.append(result)
-            if result.page is not None:
-                saved.append(result.page)
-                told_saved.append(one.recipe.told)
         log.info(
             "sheet %d of %d: %.1f s",
             first // SIDES_PER_SHEET + 1,
             sheets,
             time.monotonic() - started,
         )
-    return Assembled(saved, pdf_languages(told_saved), results)
+    return Assembled(results)
 
 
 def pdf_languages(told: list[str | None]) -> str:

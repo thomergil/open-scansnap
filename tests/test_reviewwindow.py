@@ -12,7 +12,7 @@ from unittest import mock
 import test_review
 from offscreen import Offscreen
 
-from openscansnap import job, pages, review, sane
+from openscansnap import job, pages, pdf, review, sane
 from openscansnap.monitor import Snapshot
 from openscansnap.options import ScanMode
 
@@ -97,11 +97,12 @@ class ReviewWindowTest(Offscreen):
     def rows(self) -> list[str]:
         return [self.window.row_text(row) for row in range(len(self.scan.sides))]
 
-    def update(self, remake):
-        """Update PDF, with store.remake doing remake; its arguments."""
+    def update(self, make_pdf):
+        """Run Update PDF with make_pdf replacing store.make_pdf, and return
+        the arguments it was called with."""
         self.window.updatePdf_(None)
         self.assertFalse(self.window.update.isEnabled())  # until it is done
-        with mock.patch.object(self.store, "remake", side_effect=remake) as made:
+        with mock.patch.object(self.store, "make_pdf", side_effect=make_pdf) as made:
             self.pdf_thread.run()
         self.window.check_(None)
         return made.call_args.args
@@ -278,7 +279,7 @@ class ReviewWindowTest(Offscreen):
         self.window.updatePdf_(None)
         self.window.table.deselectAll_(None)
         failed = sane.ScanError("No space left")  # no reload: busy alone decides
-        with mock.patch.object(self.store, "remake", side_effect=failed):
+        with mock.patch.object(self.store, "make_pdf", side_effect=failed):
             self.pdf_thread.run()
         self.window.check_(None)
         self.assertFalse(self.window.choice.isEnabled())
@@ -357,7 +358,7 @@ class ReviewWindowTest(Offscreen):
         self.window.updatePdf_(None)
         self.window.window.performClose_(None)
         self.assertEqual(self.window.table.numberOfRows(), 3)  # still held
-        with mock.patch.object(self.store, "remake", return_value=self.scan.pdf):
+        with mock.patch.object(self.store, "make_pdf", return_value=self.scan.pdf):
             self.pdf_thread.run()
         self.window.check_(None)
         self.assertEqual(self.window.table.numberOfRows(), 0)
@@ -369,7 +370,7 @@ class ReviewWindowTest(Offscreen):
         self.choose(ScanMode.GRAY)
         self.window.updatePdf_(None)
         self.window.window.orderOut_(None)  # out of sight, as when minimized
-        with mock.patch.object(self.store, "remake", return_value=self.scan.pdf):
+        with mock.patch.object(self.store, "make_pdf", return_value=self.scan.pdf):
             self.pdf_thread.run()
         self.window.check_(None)
         self.assertEqual(self.window.scan.name, self.scan.name)
@@ -383,7 +384,7 @@ class ReviewWindowTest(Offscreen):
         self.window.updatePdf_(None)
         self.window.show(newer, True)  # a new scan's review, meanwhile
         self.assertEqual(self.window.scan.name, self.scan.name)
-        with mock.patch.object(self.store, "remake", return_value=self.scan.pdf):
+        with mock.patch.object(self.store, "make_pdf", return_value=self.scan.pdf):
             self.pdf_thread.run()
         self.window.check_(None)
         self.assertEqual(self.window.scan.name, self.scan.name)
@@ -401,7 +402,7 @@ class ReviewWindowTest(Offscreen):
         self.choose(ScanMode.GRAY)
         self.window.updatePdf_(None)
         self.window.window.performClose_(None)
-        with mock.patch.object(self.store, "remake", return_value=self.scan.pdf):
+        with mock.patch.object(self.store, "make_pdf", return_value=self.scan.pdf):
             self.pdf_thread.run()
         self.store.prune()  # still held: the update is not seen through yet
         self.assertEqual(
@@ -444,8 +445,8 @@ class ReviewWindowTest(Offscreen):
 
     @unittest.skipUnless(shutil.which(pages.TESSERACT), "needs Tesseract")
     def test_a_page_brought_back_stays_when_automatic_is_picked_for_it(self):
-        with mock.patch.object(job, "write_pdf", side_effect=test_review.write_pdf):
-            self.store.remake(self.scan, {3: ScanMode.GRAY})  # the blank side back
+        with mock.patch.object(pdf, "write", side_effect=test_review.write_pdf):
+            self.store.make_pdf(self.scan, {3: ScanMode.GRAY})  # the blank side back
         self.window.load(self.scan)
         self.assertIsNotNone(self.window.scan.sides[2].mode)
         self.select(2)
@@ -469,7 +470,7 @@ class ReviewWindowTest(Offscreen):
             progress(2, 2)
             return scan.pdf
 
-        with mock.patch.object(self.store, "remake", side_effect=remake):
+        with mock.patch.object(self.store, "make_pdf", side_effect=remake):
             self.pdf_thread.run()
         self.assertEqual(shown, ["Updating the PDF… 1/2"])
         self.assertEqual(self.pdf_thread.told, [(1, 2), (2, 2)])  # the menu's too
@@ -494,7 +495,7 @@ class ReviewWindowTest(Offscreen):
         self.assertEqual(
             busy.origin.x + busy.size.width, page.origin.x + page.size.width
         )
-        with mock.patch.object(self.store, "remake", return_value=self.scan.pdf):
+        with mock.patch.object(self.store, "make_pdf", return_value=self.scan.pdf):
             self.pdf_thread.run()
         self.window.check_(None)
         done = self.window.status.frame()

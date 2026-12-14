@@ -1,6 +1,6 @@
 """The review window: every page of the latest scan, how each is stored, and
 a way to store some of them another way and update the PDF
-(review.Store.remake).
+(review.Store.make_pdf).
 
 The pages are listed on the left, as thumbnails, with how each is stored;
 shift-click and command-click select several. The large preview shows the
@@ -673,14 +673,14 @@ class ReviewWindow(NSObject):
         scan, store = self.scan, self.store
         self.progress = None  # this update's own, not another PDF's
 
-        def remake(progress: job.Progress):
+        def make_pdf(progress: job.Progress):
             def told(sheet: int, sheets: int) -> None:  # to this window and the menu
                 self.told(sheet, sheets)
                 progress(sheet, sheets)
 
-            return store.remake(scan, choices, told)
+            return store.make_pdf(scan, choices, told)
 
-        self.updating = self.monitor.queue_pdf(remake)
+        self.updating = self.monitor.queue_pdf(make_pdf)
         if self.previewing is not None:  # the status line is the update's now
             self.previewing = replace(self.previewing, reports=False)
         self.busy(True)

@@ -457,9 +457,11 @@ class Monitor:
         return future
 
     def queue_pdf(self, make_pdf: Callable[[job.Progress], Path]) -> Future[Path]:
-        """Make a PDF on the PDF thread, after those already waiting: a scan's,
-        or one made again (review.Store.remake). The future holds the PDF,
-        or what making it raised."""
+        """Queue make_pdf to run on the PDF thread after earlier jobs.
+
+        Jobs come from scans or from review.Store.make_pdf. The future holds
+        the PDF path or the exception raised.
+        """
         future: Future[Path] = Future()
         with self._lock:
             ahead = self._snapshot.making

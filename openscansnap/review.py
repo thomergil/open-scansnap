@@ -104,9 +104,9 @@ class Scan:
 
 class Store:
     """The review folders under root. One writer at a time (the PDF
-    thread: keep and remake), besides preview, which may run alongside a
-    remake of the same scan: it writes only its own file in the scan's
-    PREVIEWS folder, which a remake leaves alone. hold and release may come
+    thread: keep and make_pdf), besides preview, which may run alongside
+    make_pdf for the same scan: it writes only its own file in the scan's
+    PREVIEWS folder, which make_pdf leaves alone. hold and release may come
     from any thread.
     hold and prune take one lock, so prune never removes a scan that hold is
     opening for review."""
@@ -223,7 +223,7 @@ class Store:
                 onexc=lambda *_, name=trash.name: log.warning("cannot remove %s", name),
             )
 
-    def remake(
+    def make_pdf(
         self,
         scan: Scan,
         choices: dict[int, job.Choice],
@@ -238,11 +238,11 @@ class Store:
         chosen = ", ".join(f"side {n}: {c}" for n, c in sorted(choices.items()))
         with (
             logs.for_scan(scan.pdf.stem),
-            logs.timed(log, f"making the PDF again, as chosen in review ({chosen})"),
+            logs.timed(log, f"making the PDF, as chosen in review ({chosen})"),
         ):
-            return self._remake(scan, choices, progress)
+            return self._make_pdf(scan, choices, progress)
 
-    def _remake(
+    def _make_pdf(
         self,
         scan: Scan,
         choices: dict[int, job.Choice],
@@ -267,9 +267,7 @@ class Store:
         try:
             try:
                 assembled = staged(scan, choices, staging, sides, progress)
-                files.replace_with(
-                    pdf, lambda path: job.write_pdf(assembled, path, scan.options)
-                )
+                job.make_pdf(assembled.pages, pdf)
             except sane.ScanError:
                 raise
             except Exception as e:
@@ -281,7 +279,7 @@ class Store:
 
     def preview(self, scan: Scan, number: int, choice: job.Choice) -> Path:
         """Side number's page as choice (a mode, not LEAVE_OUT) would store
-        it, made from the scanner's sides of its sheet, as a remake would
+        it, made from the scanner's sides of its sheet, as Update PDF would
         (the sheet's two sides are cropped and cleaned together); made once,
         then kept in the scan's folder. Any thread may ask, for a scan held:
         it writes only its own file there. A scan let go meanwhile, and
@@ -307,14 +305,9 @@ class Store:
             tempfile.TemporaryDirectory(prefix=NEW_PREFIX, dir=folder) as work,
         ):
             assembled = job.assemble(
-                sides,
-                Path(work),
-                scan.options,
-                None,
-                choices,
-                model=scan.model,
+                sides, Path(work), scan.options, None, choices, model=scan.model
             )
-            page = assembled.pages[0]  # the one side made, kept as chosen
+            page = assembled.pages[0].page  # the one side made, kept as chosen
             target = folder / (
                 PREVIEW_NAME.format(number, choice, __version__) + page.suffix
             )
