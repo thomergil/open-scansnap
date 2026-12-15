@@ -51,6 +51,15 @@ class _OptionDescriptor(ctypes.Structure):  # SANE_Option_Descriptor
     ]
 
 
+class _DeviceDescriptor(ctypes.Structure):  # SANE_Device
+    _fields_ = [
+        ("name", ctypes.c_char_p),
+        ("vendor", ctypes.c_char_p),
+        ("model", ctypes.c_char_p),
+        ("type", ctypes.c_char_p),
+    ]
+
+
 class Library:
     """libsane, initialised for the scanners configured in config_dir."""
 
@@ -67,6 +76,10 @@ class Library:
         lib.sane_init.argtypes = [ctypes.POINTER(ctypes.c_int), ctypes.c_void_p]
         lib.sane_open.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
         lib.sane_close.argtypes = [ctypes.c_void_p]
+        lib.sane_get_devices.argtypes = [
+            ctypes.POINTER(ctypes.POINTER(ctypes.POINTER(_DeviceDescriptor))),
+            ctypes.c_int,
+        ]
         lib.sane_get_option_descriptor.restype = ctypes.POINTER(_OptionDescriptor)
         lib.sane_get_option_descriptor.argtypes = [ctypes.c_void_p, ctypes.c_int]
         lib.sane_control_option.argtypes = [
@@ -87,6 +100,26 @@ class Library:
         handle = ctypes.c_void_p()
         self.check(self._lib.sane_open(name.encode(), ctypes.byref(handle)), name)
         return Device(self, handle, name)
+
+    def devices(self) -> list[tuple[str, str]]:
+        """The scanners attached to this computer, as the backends list them:
+        (name, model) each, in the backends' order."""
+        listed = ctypes.POINTER(ctypes.POINTER(_DeviceDescriptor))()
+        self.check(
+            self._lib.sane_get_devices(ctypes.byref(listed), 1), "sane_get_devices"
+        )
+        found = []
+        index = 0
+        while listed[index]:
+            device = listed[index].contents
+            found.append(
+                (
+                    device.name.decode(TEXT_ENCODING, TEXT_ERRORS),
+                    device.model.decode(TEXT_ENCODING, TEXT_ERRORS),
+                )
+            )
+            index += 1
+        return found
 
     def exit(self) -> None:
         """Close every device and release libsane."""
@@ -116,6 +149,16 @@ class Device:
             self._control(name, number, GET_VALUE, ctypes.byref(value))
             values[name] = value.value
         return values
+
+    def listed_model(self) -> str | None:
+        """The scanner's model as its backend lists it (SANE_Device.model,
+        from the scanner's INQUIRY: "ScanSnap S1500"); None when it is not
+        listed. A scanner opened by the backend's name alone ("fujitsu") is
+        the first one that backend lists."""
+        for name, model in self._library.devices():
+            if name == self.name or name.startswith(f"{self.name}:"):
+                return model
+        return None
 
     def has(self, name: str) -> bool:
         """Whether the scanner has this option (some come with the backend

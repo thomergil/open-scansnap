@@ -10,7 +10,7 @@ from unittest import mock
 
 from offscreen import Offscreen
 
-from openscansnap import job, options
+from openscansnap import job, options, sane
 from openscansnap.monitor import Snapshot, State, Via
 from openscansnap.options import Quality, ScanMode, ShowThrough
 
@@ -495,7 +495,9 @@ class SettingsMenuTest(Offscreen):
             mock.patch.object(menubar.job, "scan"),
             mock.patch.object(menubar.job, "finish", autospec=True) as finish,
         ):
-            menubar.scan_with_settings("fujitsu:usb", self.store)(None)
+            menubar.scan_with_settings(
+                sane.Target("fujitsu:usb", sane.Model(None)), self.store
+            )(None)
         handed = inspect.signature(job.finish).bind(
             *finish.call_args.args, **finish.call_args.kwargs
         )

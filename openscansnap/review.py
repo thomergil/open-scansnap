@@ -68,6 +68,7 @@ class Scan:
     made: float  # when it was stored (time.time())
     options: Options  # the scan's settings
     sides: tuple[Side, ...]
+    model: sane.Model  # the scanner's, as the scan used it
 
     @property
     def name(self) -> str:
@@ -170,6 +171,7 @@ class Store:
                 time.time(),
                 options,
                 tuple(Side(r.number, r.mode, r.method, None) for r in assembled.sides),
+                batch.model,
             )
             write(scan)
             folder = claim_folder(self.root, pdf.stem)
@@ -309,7 +311,14 @@ class Store:
             logs.timed(log, f"preview of side {number} as {choice}"),
             tempfile.TemporaryDirectory(prefix=NEW_PREFIX, dir=folder) as work,
         ):
-            assembled = job.assemble(sides, Path(work), scan.options, None, choices)
+            assembled = job.assemble(
+                sides,
+                Path(work),
+                scan.options,
+                None,
+                choices,
+                model=scan.model,
+            )
             page = assembled.pages[0]  # the one side made, kept as chosen
             target = folder / (
                 PREVIEW_NAME.format(number, choice, __version__) + page.suffix
@@ -343,7 +352,14 @@ def staged(
     """The remade pages, thumbnails and record, in staging."""
     for part in (PAGES, THUMBS):
         (staging / part).mkdir(mode=files.PRIVATE_DIR)
-    assembled = job.assemble(sides, staging / PAGES, scan.options, progress, choices)
+    assembled = job.assemble(
+        sides,
+        staging / PAGES,
+        scan.options,
+        progress,
+        choices,
+        model=scan.model,
+    )
     if not assembled.pages:
         raise sane.ScanError("every page would be left out; the PDF stays as it is")
     with ThreadPoolExecutor(WRITERS) as pool:  # map stops at the first failure
@@ -496,6 +512,7 @@ def write(scan: Scan) -> None:
             }
             for side in scan.sides
         ],
+        "model": asdict(scan.model),
     }
     files.replace_file(
         scan.folder / RECORD, json.dumps(record, indent=1).encode(), files.PRIVATE_FILE
@@ -534,5 +551,10 @@ def read(folder: Path) -> Scan:
                 choice_of(side["choice"]),
             )
             for side in record["sides"]
+        ),
+        sane.Model(
+            record["model"]["name"],
+            tuple(record["model"]["options"]),
+            record["model"]["backing_beside"],
         ),
     )

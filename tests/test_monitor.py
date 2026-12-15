@@ -69,8 +69,8 @@ class Harness:
             raise reading
         return reading
 
-    def scan(self, device_name):
-        self.scanned_from.append(device_name)
+    def scan(self, target):
+        self.scanned_from.append(target.device_name)
         self.scans.append([connection.closed for connection in self.opened])
         self.scanning.set()
         self.scan_gate.wait()
@@ -591,6 +591,48 @@ class MonitorTest(unittest.TestCase):
         self.wait_for(watcher, lambda s: s.state == State.PAPER)
         watcher.stop(SECONDS)
         self.assertTrue(harness.opened[-1].closed)
+
+
+class ModelOfTest(unittest.TestCase):
+    def device(
+        self,
+        model_option: str | None = None,
+        listed: str | None = None,
+        auto_length: bool = False,
+    ) -> mock.Mock:
+        """A scanner that names its model in the scanner-model option
+        (model_option), in its backend's list of scanners (listed), or
+        neither."""
+        options = {"ald"} if auto_length else set()
+        if model_option is not None:
+            options.add(monitor.MODEL_NAME)
+        device = mock.Mock()
+        device.has.side_effect = options.__contains__
+        device.read_text.return_value = model_option
+        device.listed_model.return_value = listed
+        return device
+
+    def test_the_model_option_names_the_model_before_the_list(self):
+        device = self.device(model_option="ScanSnap iX500", listed="ScanSnap S1500")
+
+        model = monitor.model_of(device)
+
+        self.assertEqual(model, sane.MODELS["ScanSnap iX500"])
+
+    def test_without_the_model_option_the_list_names_the_model(self):
+        device = self.device(listed="ScanSnap S1500")
+
+        model = monitor.model_of(device)
+
+        self.assertEqual(model, sane.MODELS["ScanSnap S1500"])
+
+    def test_a_model_that_cannot_be_read_scans_as_one_not_known(self):
+        device = self.device(auto_length=True)
+        device.listed_model.side_effect = saneapi.SaneError(saneapi.IO_ERROR, "gone")
+
+        model = monitor.model_of(device)
+
+        self.assertEqual(model, sane.model_named(None, True))
 
 
 class ConnectorTest(unittest.TestCase):
