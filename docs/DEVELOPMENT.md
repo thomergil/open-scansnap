@@ -46,7 +46,8 @@ The scan settings control which steps run.
      yields readable text, as with a photo. Store black and white at twice the
      color and gray resolution to keep letter edges smooth.
 5. **OCRmyPDF** adds searchable text. Black-and-white pages use lossless CCITT G4.
-   Gray and color pages use JPEG.
+   Gray and color pages use JPEG: quality 75 (libjpeg’s default) for
+   documents, 90 for Photo and As scanned.
 
 If scanning fails mid-batch, the PDF contains completed sides and the app
 reports the interruption. If the PDF cannot be written, the app reports where

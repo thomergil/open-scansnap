@@ -139,6 +139,7 @@ Scanner captures color only. Mac `SsSvcImgFrmwk.framework` bundles OpenCV/ONNX a
 - `pages.clear_edge_marks`: erase only marks touching edge, within `EDGE_BAND_MM` (iX500 0.9 mm edge-shadow bar/dust). Rejected 2026-11-22: `skimage.segmentation.clear_border` on band erased off-edge table rules; whole-band clearing clipped seal 2–3 mm from edge.
 - Color if any ink mark ≥6 pt outside 3 mm edge band has median CIELAB C* ≥10 (`pages.COLORED_INK_CHROMA`), or Hasler colorfulness indicates photo. Edge band excludes printer color strips. Measured navy letterhead 12.5–14, blue ballpoint ≥20. Pixel-level rules failed: crease tint/colored ink contaminated reference (2026-11-22).
 - `pages.whitened` (Clean up creases and shadows), gray/color only: divide paper brightness/tint per channel, lift grain to white, exclude colored marks from paper estimate. Paper share ≥`PAPER_MAJORITY` required. Empirical six-page cutoff; owner accepted provided uncertain cases stay as scanned (2026-11-23). Too high leaves documents as scanned; too low whitens photo highlights.
+- JPEG (2026-12-15): gray/color document pages quality 75 (IJG libjpeg default, Pillow's), Photo/As scanned 90 (`pdf.PICTURE_MODES`), Huffman `optimize` (lossless). Tax bill gray side, 200 dpi: 686 KB at 90, 445 KB at 75, 428 KB optimized. Re-encoding PDF JPEGs afterwards (OCRmyPDF `--optimize 2/3`) compresses twice.
 
 ### Show-through
 

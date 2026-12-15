@@ -52,7 +52,7 @@ def run() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "selftest.pdf"
         out.touch()
-        pdf.write([pdf.save_page(page, Path(tmp), 1)], out, options)
+        pdf.write([pdf.save_page(page, Path(tmp), 1, options.mode)], out, options)
         text = pypdfium2.PdfDocument(out)[0].get_textpage().get_text_range()
     if "quick brown fox" not in text:
         raise RuntimeError(f"text layer does not hold the text: {text[:80]!r}")

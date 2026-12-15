@@ -350,7 +350,8 @@ class PdfTest(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory() as tmp:
             saved = [
-                pdf.save_page(page, Path(tmp), n) for n, page in enumerate(prepared)
+                pdf.save_page(page, Path(tmp), n, OPTIONS.mode)
+                for n, page in enumerate(prepared)
             ]
             out = Path(tmp) / "scan.pdf"
             out.touch()  # the scan command claims the name first

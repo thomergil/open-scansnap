@@ -178,7 +178,7 @@ class SearchableTest(unittest.TestCase):
         page = pages.prepare(text_page(), DPI, DEFAULTS)
         texts = {}
         with tempfile.TemporaryDirectory() as tmp:
-            saved = [pdf.save_page(page, Path(tmp), 1)]
+            saved = [pdf.save_page(page, Path(tmp), 1, DEFAULTS.mode)]
             for searchable in (True, False):
                 out = Path(tmp) / f"{searchable}.pdf"
                 out.touch()
