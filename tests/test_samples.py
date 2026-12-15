@@ -23,11 +23,11 @@ import pypdfium2
 import tomli_w
 from PIL import Image, ImageDraw, ImageFont
 
-from openscansnap import config, files, job, pages, pdf
-from openscansnap.options import Options
+from openscansnap import config, files, job, pages, pdf, sane
 
 SAMPLES = Path(__file__).resolve().parent.parent / "samples"
 EXPECTED = "expected.toml"
+IX500 = sane.MODELS["ScanSnap iX500"]  # the scanner of every sample
 LEVEL_DEGREES = 0.5
 
 
@@ -117,7 +117,10 @@ class SamplesTest(unittest.TestCase):
             directory = Path(tmp)
             with mock.patch.object(pdf, "save_page", side_effect=save_with_tilt):
                 assembled = job.assemble(
-                    dict(enumerate(scan_sides(sample), 1)), directory, options
+                    dict(enumerate(scan_sides(sample), 1)),
+                    directory,
+                    options,
+                    model=IX500,
                 )
             self.assertEqual(
                 [side_mode(side) for side in assembled.sides],
@@ -128,20 +131,18 @@ class SamplesTest(unittest.TestCase):
                     abs(degrees), LEVEL_DEGREES, f"side {number}: its text is not level"
                 )
             if any(side.get("reads") for side in expected):
-                self.check_pdf_text(
-                    assembled, expected, directory / "sample.pdf", options
-                )
+                self.check_pdf_text(assembled, expected, directory / "sample.pdf")
 
     def check_pdf_text(
         self,
         assembled: job.Assembled,
         expected: list[dict],
         path: Path,
-        options: Options,
     ) -> None:
         self.assertTrue(assembled.pages, "sample requires text but has no PDF pages")
-        job.write_pdf(assembled, path, options)
-        indexes = {page: index for index, page in enumerate(assembled.pages)}
+        path.touch()
+        job.make_pdf(assembled.pages, path)
+        indexes = {side.number: index for index, side in enumerate(assembled.pages)}
         with pypdfium2.PdfDocument(path) as document:
             self.assertEqual(len(document), len(assembled.pages))
             for side, reference in zip(assembled.sides, expected, strict=True):
@@ -149,7 +150,7 @@ class SamplesTest(unittest.TestCase):
                 if not reads:
                     continue
                 self.assertIsNotNone(side.page, f"side {side.number}: no PDF page")
-                page = document[indexes[side.page]]
+                page = document[indexes[side.number]]
                 text = normalized_text(page.get_textpage().get_text_bounded())
                 for index, phrase in enumerate(reads, 1):
                     phrase = normalized_text(phrase)
@@ -172,7 +173,10 @@ def record(sample: Path) -> None:
         )
     with tempfile.TemporaryDirectory() as tmp:
         assembled = job.assemble(
-            dict(enumerate(sides, 1)), Path(tmp), config.default_options()
+            dict(enumerate(sides, 1)),
+            Path(tmp),
+            config.default_options(),
+            model=IX500,
         )
     result = [{"mode": side_mode(side)} for side in assembled.sides]
     for side, previous in zip(result, old):

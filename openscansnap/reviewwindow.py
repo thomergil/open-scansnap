@@ -1,22 +1,24 @@
-"""The review window: every page of the latest scan, how each is stored, and
-a way to store some of them another way and update the PDF
-(review.Store.remake).
+"""The review window, which shows the pages of the latest scan and lets the
+user change how pages are stored and update the PDF (review.Store.make_pdf).
 
-The pages are listed on the left, as thumbnails, with how each is stored;
-shift-click and command-click select several. The large preview shows the
-page as the PDF has it now, or as a change would store it. "Store as"
-applies to every selected page; the list marks a change until Update PDF
-makes it, on the PDF thread (Monitor.queue_pdf). A page left out as blank
-is listed too, and can be brought back. A choice changes how the page is
-stored; cropping, show-through and the sheet's turn follow the scan's
-settings, as the sheet's two sides share them. The window opens after each
-scan while the review_after_scan setting is on: its checkbox here, and the
-menu's AFTER_SCAN_MENU_TITLE, both set it. The menu's MENU_TITLE opens the
-window any time.
+The left list shows a thumbnail and storage mode for each page, including
+pages left out as blank, which can be brought back. Shift-click and
+Command-click select several pages. The preview shows the page as it is in
+the PDF, or as the pending change would store it. "Store as" applies to all
+selected pages; changes stay marked until Update PDF applies them on the
+PDF thread (Monitor.queue_pdf).
+
+The review state is a recipe per side (job.Recipe) plus the ordered list of
+sides in the PDF. A change only alters how a page is stored, so
+review.Store.page builds each page once from the scan's measurements, and
+Update PDF reuses those pages. The window opens after each scan while the
+review_after_scan setting is on; both the checkbox here and the menu item
+AFTER_SCAN_MENU_TITLE control it.
 """
 
+import bisect
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from dataclasses import dataclass, replace
 
 import objc
@@ -104,7 +106,7 @@ TEXT = {
     "close": "Close",
     "update": "Update PDF",
     "updating": "Updating the PDF…",
-    "updating_sheet": "Updating the PDF… {sheet}/{sheets}",
+    "updating_step": "Updating the PDF… {step}/{steps}",
     "updated": "Updated {name}.",
     "failed": "Could not update the PDF: {error}",
     "behind": "The PDF is updated, but this window could not show it: click Update "
@@ -120,14 +122,16 @@ STORED = {
     pages.Mode.GRAY: "Gray",
     pages.Mode.COLOR: "Color",
 }
-# The Store as choices: a page's mode, or leaving it out (job.Choice)
+# Options in the "Store as" popup.
+LEAVE_OUT = "leave-out"
+Choice = ScanMode | str
 CHOICES = {
     ScanMode.AUTO: "Automatic",
     ScanMode.BLACK_AND_WHITE: "Black and white",
     ScanMode.GRAY: "Gray",
     ScanMode.COLOR: "Color",
     ScanMode.PHOTO: "Photo",
-    job.LEAVE_OUT: "Leave out",
+    LEAVE_OUT: "Leave out",
 }
 AS_SCANNED_TITLE = "As scanned"  # offered only when the scan was made so
 # The popup's two states, never chosen: several pages chosen differently,
@@ -155,10 +159,10 @@ CHECK_SECONDS = (
 
 @dataclass(frozen=True)
 class Preview:
-    """A changed side's page being made for the window (review.Store.preview)."""
+    """A preview page being built for a changed side (review.Store.page)."""
 
     side: int  # its number
-    made: Future  # the page's file, once made
+    made: Future  # resolves to a job.SideResult
     # whether it writes the status line when done: it began with no update
     # running, and none has begun since
     reports: bool
@@ -174,15 +178,19 @@ class ReviewWindow(NSObject):
         self = objc.super(ReviewWindow, self).init()  # noqa: PLW0642 - PyObjC's init pattern
         self.store, self.monitor, self.set_after_scan = store, watcher, set_after_scan
         self.scan: review.Scan | None = None
-        self.pending: dict[int, job.Choice | None] = {}  # side: its new choice
+        # The edited review state. Pending changes are where these differ
+        # from the scan's record (see change()).
+        self.recipes: list[job.Recipe] = []
+        self.in_pdf: list[int] = []
+        # Pages being built for changed sides, by side number.
+        self.making: dict[int, Future] = {}
         self.thumbs: dict[int, NSImage] = {}
         self.updating: Future | None = None
         # closed by the user (a minimized window is open), from close until
         # shown again
         self.closed = True
-        self.progress: tuple[int, int] | None = None  # the update's: sheet, of sheets
-        # pages made as a changed choice would store them, one at a time
-        self.previews = ThreadPoolExecutor(1, thread_name_prefix="preview")
+        # Update progress (job.Progress): (step, steps).
+        self.progress: tuple[int, int] | None = None
         self.previewing: Preview | None = None  # for the side shown
         self.preview_timer = None
         self.timer = None
@@ -395,7 +403,8 @@ class ReviewWindow(NSObject):
             return False
         if self.scan is not None and self.scan.name != held.name:
             self.store.release(self.scan)
-        self.scan, self.pending, self.thumbs = held, {}, {}
+        self.scan, self.thumbs = held, {}
+        self.forget_changes()
         self.window.setTitle_(TEXT["title"].format(name=held.pdf.name))
         self.fill_choices()
         self.table.reloadData()
@@ -405,7 +414,38 @@ class ReviewWindow(NSObject):
 
     @objc.python_method
     def has_changes(self) -> bool:
-        return self.scan is not None and bool(self.pending)
+        return self.scan is not None and bool(self.changes())
+
+    @objc.python_method
+    def change(self, number: int) -> Choice | None:
+        """Return the pending change for a side: its new mode, LEAVE_OUT,
+        or None if unchanged."""
+        side = self.scan.sides[number - 1]
+        now_in = number in self.in_pdf
+        if now_in == (number in self.scan.pages) and (
+            self.recipes[number - 1] == side.recipe
+        ):
+            return None
+        return self.recipes[number - 1].options.mode if now_in else LEAVE_OUT
+
+    @objc.python_method
+    def changes(self) -> dict[int, Choice]:
+        """Return pending changes by side number."""
+        if self.scan is None:
+            return {}
+        found = {side.number: self.change(side.number) for side in self.scan.sides}
+        return {number: change for number, change in found.items() if change}
+
+    @objc.python_method
+    def forget_changes(self) -> None:
+        """Discard pending changes and cancel page builds not yet started."""
+        if self.updating is None:  # a running update may need these pages
+            for made in self.making.values():
+                made.cancel()
+        self.making = {}
+        sides = self.scan.sides if self.scan is not None else ()
+        self.recipes = [side.recipe for side in sides]
+        self.in_pdf = list(self.scan.pages) if self.scan is not None else []
 
     @objc.python_method
     def fill_choices(self) -> None:
@@ -420,7 +460,7 @@ class ReviewWindow(NSObject):
         if self.scan.options.mode == ScanMode.AS_SCANNED:
             offered = {ScanMode.AS_SCANNED: AS_SCANNED_TITLE, **offered}
         for value, title in offered.items():
-            if value == job.LEAVE_OUT:
+            if value == LEAVE_OUT:
                 menu.addItem_(NSMenuItem.separatorItem())
             item = menu.addItemWithTitle_action_keyEquivalent_(title, None, "")
             item.setRepresentedObject_(str(value))
@@ -451,8 +491,9 @@ class ReviewWindow(NSObject):
         side = self.scan.sides[row]
         page = self.page_number(row)
         lines = [(self.result(side), "stored")]
-        if side.number in self.pending:
-            then = self.choice_title(self.pending[side.number])
+        change = self.change(side.number)
+        if change is not None:
+            then = self.choice_title(change)
             lines.append((TEXT["changed"].format(then=then), "changed"))
         place = TEXT["page"].format(n=page) if page else TEXT["left_out"]
         lines.append((place, "place"))
@@ -465,28 +506,29 @@ class ReviewWindow(NSObject):
     @objc.python_method
     def page_number(self, row: int) -> int | None:
         """The page's number in the PDF; None when it is left out."""
-        if self.scan.sides[row].mode is None:
+        number = self.scan.sides[row].number
+        if number not in self.scan.pages:
             return None
-        return sum(1 for side in self.scan.sides[: row + 1] if side.mode is not None)
+        return self.scan.pages.index(number) + 1
 
     @objc.python_method
-    def result(self, side: review.Side) -> str:
-        """How the side is stored, as the list says it."""
-        if side.mode is not None:
+    def result(self, side: job.SideResult) -> str:
+        """Describe how the side is stored. A side not in the PDF was left
+        out by the user if it has a page, otherwise as blank."""
+        if side.number in self.scan.pages:
             return STORED[side.mode]
-        return TEXT["by_choice"] if side.method == job.LEFT_OUT else TEXT["blank"]
+        return TEXT["blank"] if side.page is None else TEXT["by_choice"]
 
     @objc.python_method
-    def left_out_heading(self, side: review.Side) -> str:
+    def left_out_heading(self, side: job.SideResult) -> str:
         """Why the side is not in the PDF, as the preview's heading says it."""
-        if side.method == job.LEFT_OUT:
-            return TEXT["by_choice_heading"]
-        return TEXT["blank_heading"]
+        if side.page is None:
+            return TEXT["blank_heading"]
+        return TEXT["by_choice_heading"]
 
     @objc.python_method
-    def choice_title(self, choice: job.Choice | None) -> str:
-        value = choice if choice is not None else self.scan.options.mode
-        return CHOICES.get(value, AS_SCANNED_TITLE)
+    def choice_title(self, choice: Choice) -> str:
+        return CHOICES.get(choice, AS_SCANNED_TITLE)
 
     @objc.python_method
     def selected(self) -> list[int]:
@@ -499,14 +541,12 @@ class ReviewWindow(NSObject):
         ]
 
     @objc.python_method
-    def chosen(self, side: review.Side) -> str:
-        """The side's choice as the popup names it: its own; else the scan's
-        mode, or OUT for a side not in the PDF (picking the scan's mode then
-        brings it back)."""
-        choice = self.pending.get(side.number, side.choice)
-        if choice is not None:
-            return str(choice)
-        return OUT if side.mode is None else str(self.scan.options.mode)
+    def chosen(self, side: job.SideResult) -> str:
+        """Return the popup value for the side: its mode if in the PDF,
+        LEAVE_OUT if left out by the user, or OUT if left out as blank."""
+        if side.number in self.in_pdf:
+            return str(self.recipes[side.number - 1].options.mode)
+        return OUT if side.page is None else str(LEAVE_OUT)
 
     @objc.python_method
     def show_selection(self) -> None:
@@ -542,29 +582,31 @@ class ReviewWindow(NSObject):
     # --- the preview
 
     @objc.python_method
-    def show_page(self, side: review.Side) -> None:
-        """Show the side as the PDF has it or, when its choice was changed,
-        as that choice would store it, also while an update stores the
-        change. A side changed to a mode is made on the preview thread, with
-        a spinner over the page until it is ready."""
+    def show_page(self, side: job.SideResult) -> None:
+        """Show the side as it is in the PDF, or as its pending change
+        would store it.
+
+        Until a changed page is built, show the PDF's version under a
+        spinner.
+        """
         self.drop_preview()
-        if side.number not in self.pending:
-            self.show_image(
-                self.scan.page(side.number) or self.scan.side_image(side.number)
-            )
+        number = side.number
+        change = self.change(number)
+        if change is None:
+            self.show_image(self.scan.page(number) or self.scan.side_image(number))
             self.show_status(TEXT["shown"])
             return
-        pending = self.pending[side.number]  # None: back to the scan's mode
-        choice = review.choice_of(pending or str(self.scan.options.mode))
-        if choice == job.LEAVE_OUT:
-            self.show_image(self.scan.side_image(side.number))
+        if change == LEAVE_OUT:
+            self.show_image(self.scan.side_image(number))
             self.show_status(TEXT["previewed_out"])
             return
         self.previewing = Preview(
-            side.number,
-            self.previews.submit(self.store.preview, self.scan, side.number, choice),
-            reports=self.updating is None,
+            number, self.making[number], reports=self.updating is None
         )
+        if self.previewing.made.done():
+            self.show_made()
+            return
+        self.show_image(self.scan.page(number) or self.scan.side_image(number))
         self.preview_spinner.startAnimation_(None)
         self.show_status(TEXT["previewing"])
         if self.preview_timer is None:
@@ -579,9 +621,8 @@ class ReviewWindow(NSObject):
 
     @objc.python_method
     def drop_preview(self) -> None:
-        """Forget the preview being made: it no longer shows or reports."""
-        if self.previewing is not None:
-            self.previewing.made.cancel()  # one begun finishes unseen
+        """Stop showing the pending preview. Its page is still built, since
+        an update may need it."""
         self.previewing = None
         self.preview_spinner.stopAnimation_(None)
 
@@ -592,6 +633,11 @@ class ReviewWindow(NSObject):
         self.preview_timer = None
         if self.previewing is None:  # another page shown since
             return
+        self.show_made()
+
+    @objc.python_method
+    def show_made(self) -> None:
+        """Show the finished preview page, or the error that prevented it."""
         done, self.previewing = self.previewing, None
         self.preview_spinner.stopAnimation_(None)
         error = done.made.exception()
@@ -599,7 +645,8 @@ class ReviewWindow(NSObject):
             self.show_image(self.scan.side_image(done.side))
             report = TEXT["preview_failed"].format(error=job.describe(error))
         else:
-            self.show_image(done.made.result())
+            made = done.made.result()
+            self.show_image(made.page or self.scan.side_image(done.side))
             report = TEXT["previewed"]
         if done.reports:
             self.status.setStringValue_(report)
@@ -617,7 +664,7 @@ class ReviewWindow(NSObject):
 
     @objc.python_method
     def pages(self) -> int:
-        return sum(1 for side in self.scan.sides if side.mode is not None)
+        return len(self.scan.pages)
 
     # --- choosing
 
@@ -625,25 +672,50 @@ class ReviewWindow(NSObject):
         value = str(sender.selectedItem().representedObject())
         if value in (MIXED, OUT):
             return
-        for row in self.selected():
-            side = self.scan.sides[row]
-            # picking the scan's own mode clears the side's choice, except
-            # where its place in the PDF rests on a choice: a side not in the
-            # PDF, or one a choice brought back. There it is a choice of its
-            # own, which keeps the side in.
-            own = (
-                side.mode is None
-                or side.choice is not None
-                or value != str(self.scan.options.mode)
-            )
-            choice = value if own else None
-            if choice == side.choice:
-                self.pending.pop(side.number, None)
-            else:
-                self.pending[side.number] = choice
+        focus = self.table.selectedRow()
+        # Request the focused side first so its preview is built first.
+        for row in sorted(self.selected(), key=lambda row: row != focus):
+            self.store_as(self.scan.sides[row].number, value)
         self.table.reloadData()
         self.show_selection()
         self.update.setEnabled_(self.has_changes() and self.updating is None)
+
+    @objc.python_method
+    def store_as(self, number: int, value: str) -> None:
+        """Set how a side is stored and request its page from the store.
+
+        value is a ScanMode or LEAVE_OUT. LEAVE_OUT restores the side's
+        current PDF recipe, whose page already exists. A mode adds the side
+        to the PDF with its scan recipe stored in that mode. Choosing the
+        scan's own mode reuses the scan recipe unchanged, unless the scan
+        dropped the side as blank; a side given a mode is kept even if
+        blank.
+        """
+        side = self.scan.sides[number - 1]
+        if value == LEAVE_OUT:
+            recipe = side.recipe
+            if number in self.in_pdf:
+                self.in_pdf.remove(number)
+        else:
+            mode, scan_recipe = ScanMode(value), self.scan.scan_recipes[number - 1]
+            own = (
+                mode == scan_recipe.options.mode
+                and self.scan.scan_result(number).page is not None
+            )
+            recipe = scan_recipe if own else scan_recipe.stored_as(mode)
+            if number not in self.in_pdf:
+                bisect.insort(self.in_pdf, number)
+        if recipe != self.recipes[number - 1]:
+            replaced = self.making.pop(number, None)
+            if replaced is not None:
+                replaced.cancel()  # a started build still finishes
+            self.recipes[number - 1] = recipe
+        if self.change(number) in (None, LEAVE_OUT):
+            return
+        made = self.making.get(number)
+        # Retry after a failure, e.g. a disk that was full.
+        if made is None or (made.done() and made.exception() is not None):
+            self.making[number] = self.store.page(self.scan, number, recipe)
 
     def toggleAfterScan_(self, sender) -> None:
         self.set_after_scan(sender.state() == NSControlStateValueOn)
@@ -661,32 +733,21 @@ class ReviewWindow(NSObject):
     def updatePdf_(self, _sender) -> None:
         if not self.has_changes() or self.updating is not None:
             return
-        choices = self.scan.choices()
-        for number, choice in self.pending.items():
-            if choice is None:
-                choices.pop(number, None)
-            else:
-                choices[number] = choice
-        # a side with no choice of its own comes out as it did: a remake
-        # repeats Automatic's decisions
-        if all(
-            choices.get(side.number, None if side.mode else job.LEAVE_OUT)
-            == job.LEAVE_OUT
-            for side in self.scan.sides
-        ):
+        if not self.in_pdf:
             self.show_status(TEXT["all_left_out"])
             return
         scan, store = self.scan, self.store
+        recipes, in_pdf = list(self.recipes), list(self.in_pdf)
         self.progress = None  # this update's own, not another PDF's
 
-        def remake(progress: job.Progress):
-            def told(sheet: int, sheets: int) -> None:  # to this window and the menu
-                self.told(sheet, sheets)
-                progress(sheet, sheets)
+        def make_pdf(progress: job.Progress):
+            def told(step: int, steps: int) -> None:  # report to window and menu
+                self.told(step, steps)
+                progress(step, steps)
 
-            return store.remake(scan, choices, told)
+            return store.make_pdf(scan, recipes, in_pdf, told)
 
-        self.updating = self.monitor.queue_pdf(remake)
+        self.updating = self.monitor.queue_pdf(make_pdf)
         if self.previewing is not None:  # the status line is the update's now
             self.previewing = replace(self.previewing, reports=False)
         self.busy(True)
@@ -702,7 +763,7 @@ class ReviewWindow(NSObject):
         if not self.updating.done():
             progress = self.progress
             self.status.setStringValue_(
-                TEXT["updating_sheet"].format(sheet=progress[0], sheets=progress[1])
+                TEXT["updating_step"].format(step=progress[0], steps=progress[1])
                 if progress
                 else TEXT["updating"]
             )
@@ -727,9 +788,9 @@ class ReviewWindow(NSObject):
         self.status.setStringValue_(TEXT["updated"].format(name=done.result().name))
 
     @objc.python_method
-    def told(self, sheet: int, sheets: int) -> None:
+    def told(self, step: int, steps: int) -> None:
         """The update's progress (job.Progress), from the PDF thread."""
-        self.progress = (sheet, sheets)
+        self.progress = (step, steps)
 
     @objc.python_method
     def busy(self, busy: bool) -> None:
@@ -771,7 +832,7 @@ class ReviewWindow(NSObject):
     def windowWillClose_(self, _notification) -> None:
         self.drop_preview()
         self.closed = True
-        self.pending = {}
+        self.forget_changes()
         if self.scan is not None and self.updating is None:
             self.let_go()
 
@@ -780,7 +841,8 @@ class ReviewWindow(NSObject):
         """Release the scan and empty the table with it: AppKit may draw the
         table again as the window goes, and a row it asks for must exist."""
         self.store.release(self.scan)
-        self.scan, self.pending, self.thumbs = None, {}, {}
+        self.scan, self.thumbs = None, {}
+        self.forget_changes()
         self.table.reloadData()
 
 

@@ -211,7 +211,7 @@ TEXT = {
     "review_after_scan": reviewwindow.AFTER_SCAN_MENU_TITLE,
     "debug": "Debug mode",
     "making": "Processing…",
-    "making_sheet": "Processing {sheet}/{sheets}…",
+    "making_step": "Processing {step}/{steps}…",
     "ready_again": "{processing} Ready to scan again.",
     "finishing": "Finishing {n} PDF{s}, then quitting…",
     "open_debug": "Open debug folder",
@@ -322,12 +322,12 @@ def describe(snapshot: Snapshot) -> tuple[str, str]:
 
 
 def processing_line(snapshot: Snapshot) -> str:
-    """Processing 3/13…: the sheet of the PDF being made; before its first
-    sheet, Processing…"""
+    """Return a progress line such as "Processing 3/13…", or "Processing…"
+    before the first step."""
     if snapshot.progress is None:
         return TEXT["making"]
-    sheet, sheets = snapshot.progress
-    return TEXT["making_sheet"].format(sheet=sheet, sheets=sheets)
+    step, steps = snapshot.progress
+    return TEXT["making_step"].format(step=step, steps=steps)
 
 
 def folder_title(folder: Path) -> str:
@@ -1096,14 +1096,14 @@ def shimmer_frames(icon: NSImage) -> list[NSImage]:
 
 
 def scan_with_settings(
-    device_name: str, store: review.Store
+    target: sane.Target, store: review.Store
 ) -> Callable[[job.Progress], Path]:
-    """Take the sheets in from the scanner device_name; return what makes
-    their PDF, with the settings of when they were scanned, and keeps the
-    scan in store for review."""
+    """Take the sheets in from the scanner target; return what makes their
+    PDF, with the settings of when they were scanned, and keeps the scan in
+    store for review."""
     settings = config.load()  # the file may have changed since the app started
     keep_raw = config.RAW_DIR if settings.debug else None
-    batch = job.scan(settings.options, device_name, keep_raw)
+    batch = job.scan(settings.options, target, keep_raw)
     return lambda progress: job.finish(
         batch, settings.out_dir, settings.options, progress, store.keep
     )
@@ -1142,11 +1142,12 @@ def main() -> None:
     for chatty in QUIET_LOGGERS:  # a line per font table and step of every PDF
         logging.getLogger(chatty).setLevel(logging.WARNING)
     log.info(
-        "%s %s started: %s, SANE %s, macOS %s, Python %s",
+        "%s %s started: %s, SANE %s%s, macOS %s, Python %s",
         APP_NAME,
         __version__,
         "app" if bundle.FROZEN else f"checkout {bundle.ROOT}",
         bundle.SANE_PREFIX,
+        " (Homebrew's: USB only)" if bundle.USE_HOMEBREW_SANE else "",
         platform.mac_ver()[0],
         platform.python_version(),
     )

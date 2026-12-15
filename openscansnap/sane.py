@@ -28,11 +28,13 @@ SCANSNAP_HOME_SETTINGS = (
 )
 BACKEND = "fujitsu"
 DEVICE_PREFIX = "fujitsu:wifi:"
-# The first scanner on USB (the backend opens it without reaching for the
-# Wi-Fi scanners), and the configuration lines that let it find one: the
-# iX500's USB vendor and product, as SANE's own fujitsu.conf has them.
-USB_DEVICE = "fujitsu:usb"
-USB_LINES = ("usb 0x04c5 0x132b",)
+# Device name for the first scanner on USB. The patched backend uses
+# "fujitsu:usb" so it does not probe Wi-Fi scanners; stock SANE has no Wi-Fi
+# support and opens its first scanner by the bare backend name. USB_LINES
+# hold the USB vendor and product IDs of the iX500 and the S1500/S1500M,
+# copied from SANE's fujitsu.conf.
+USB_DEVICE = BACKEND if bundle.USE_HOMEBREW_SANE else f"{BACKEND}:usb"
+USB_LINES = ("usb 0x04c5 0x132b", "usb 0x04c5 0x11a2")
 # The configuration's lines, as write_config writes them. The "# scanner"
 # line holds the scanner's hardware address, for following it to a new IP
 # address; SANE skips it as a comment.
@@ -48,12 +50,20 @@ STDERR_TAIL = 20  # lines of scanimage stderr logged on failure
 # is stored.
 # SANE's own crop (--swcrop) places a faint leading edge millimeters inside
 # the paper.
+# By default, the fujitsu backend scans a US Letter area at the scanner's
+# top resolution (init_user in backend/fujitsu.c), which cuts off longer
+# paper. The backend clamps the requested page height to the scanner's
+# maximum (sanei_constrain_value), and the scan area height follows it.
 SCAN_OPTIONS = [
     "--source",
     "ADF Duplex",
     "--mode",
     "Color",
     "--format=tiff",
+    "--resolution",
+    "300",
+    "--page-height",
+    "10000",
 ]
 HOSTID_MAX = 2**64 - 1
 PASSWORD_MAX = 16  # characters; the backend's VENS_PASSWORD_MAX
@@ -224,10 +234,73 @@ def ensure_config() -> None:
         write_config(configured())
 
 
-def scan(out_dir: Path, device_name: str) -> list[Path]:
-    """Scan every sheet in the feeder of the scanner device_name (SANE's
-    name) into out_dir; return the page files in order. Raises ScanStopped,
-    with the complete sides, if scanning fails after some sides."""
+@dataclass(frozen=True)
+class Model:
+    """A scanner model, and what scanning with it needs beyond
+    SCAN_OPTIONS."""
+
+    # as the scanner gives it (SANE_Device.model, or the Wi-Fi backend's
+    # scanner-model option); None: it did not say
+    name: str | None
+    options: tuple[str, ...] = ()  # scanimage options
+    # Whether the scan shows the backing only beside the sheet, not before
+    # and after it: sheet.find_crop then measures the backing in the side
+    # columns and snaps the sheet to a standard paper size, since no edge
+    # marks its end.
+    backing_beside: bool = False
+
+    def __str__(self) -> str:
+        known = "" if self.name in MODELS else " (not a known model)"
+        options = " ".join(self.options) or "no options of its own"
+        backing = ", backing beside the sheet" if self.backing_beside else ""
+        return f"{self.name or 'not named'}{known}: {options}{backing}"
+
+
+# What is known of each model, by name. Only what was seen on that model
+# goes here.
+MODELS = {
+    model.name: model
+    for model in (
+        # S1500M over USB with Homebrew's SANE (2026-12-13): without auto
+        # length detection (--ald) it sends its full 876 mm for every
+        # sheet; with it, the image ends at the paper's lower edge
+        # (scanimage buffers images of unknown length). It has no overscan:
+        # with length detection its scan starts at the paper's leading edge
+        # and ends a few mm past the trailing one. The backend's own crop
+        # (--swcrop) is no substitute: on a letter page it cut 4.7 mm off
+        # the front's top and 25 mm off the back's bottom.
+        Model("ScanSnap S1500", ("--ald=yes",), backing_beside=True),
+        # over Wi-Fi with this project's SANE: its scan shows the backing
+        # before and after the sheet
+        Model("ScanSnap iX500"),
+    )
+}
+
+
+def model_named(name: str | None, has_auto_length: bool) -> Model:
+    """How to scan with the model called name (None: the scanner did not
+    say). A model not in MODELS scans like the S1500, the one known to need
+    more than SCAN_OPTIONS: with auto length detection when the backend has
+    it for the scanner (has_auto_length: its "ald" option), cropped as if
+    without overscan."""
+    known = MODELS.get(name)
+    if known is not None:
+        return known
+    return Model(name, ("--ald=yes",) if has_auto_length else (), backing_beside=True)
+
+
+@dataclass(frozen=True)
+class Target:
+    """The scanner to scan with."""
+
+    device_name: str  # SANE's name for it, for scanimage
+    model: Model
+
+
+def scan(out_dir: Path, target: Target) -> list[Path]:
+    """Scan every sheet in the feeder of the scanner target into out_dir;
+    return the page files in order. Raises ScanStopped, with the complete
+    sides, if scanning fails after some sides."""
     if not SCANIMAGE.exists():
         raise ScanError(
             f"{SCANIMAGE} not found; build SANE first (see docs/DEVELOPMENT.md)"
@@ -236,8 +309,9 @@ def scan(out_dir: Path, device_name: str) -> list[Path]:
         [
             str(SCANIMAGE),
             "-d",
-            device_name,
+            target.device_name,
             *SCAN_OPTIONS,
+            *target.model.options,
             f"--batch={out_dir / PAGE_PATTERN}",
         ],
         stdout=subprocess.DEVNULL,

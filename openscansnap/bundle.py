@@ -15,7 +15,16 @@ from pathlib import Path
 FROZEN = getattr(sys, "frozen", False)
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parent.parent
 HOMEBREW = Path("/opt/homebrew/opt")
-SANE_PREFIX = ROOT / "sane-prefix"
+# A checkout without its own SANE build (sane-backends/ is not published)
+# uses Homebrew's sane-backends. Its fujitsu backend supports ScanSnaps on
+# USB but not Wi-Fi.
+HOMEBREW_SANE = HOMEBREW / "sane-backends"
+USE_HOMEBREW_SANE = (
+    not FROZEN
+    and not (ROOT / "sane-prefix").exists()
+    and HOMEBREW_SANE.exists()
+)
+SANE_PREFIX = HOMEBREW_SANE if USE_HOMEBREW_SANE else ROOT / "sane-prefix"
 SCANIMAGE = SANE_PREFIX / "bin" / "scanimage"
 LIBSANE = (
     SANE_PREFIX
@@ -46,6 +55,27 @@ def leptonica() -> Path | None:
     if found:
         return Path(found)
     return HOMEBREW_LEPTONICA if HOMEBREW_LEPTONICA.exists() else None
+
+
+def wifi_capable() -> bool:
+    """Whether the fujitsu backend in use can scan over Wi-Fi.
+
+    Placeholder: only this project's own SANE build (sane-prefix/, which the
+    app embeds) has the Wi-Fi transport, so the answer is whether that build
+    is the one in use."""
+    return (
+        SANE_PREFIX == ROOT / "sane-prefix"
+        and (SANE_BACKENDS / "libsane-fujitsu.1.so").exists()
+    )
+    # Intended: ask the backend itself. The Wi-Fi build exports its
+    # transport functions with a sanei_vens prefix (AGENTS.md, SANE
+    # integration); stock SANE exports none. ctypes cannot list exports, so
+    # this needs one exported name, confirmed in backend/fujitsu-vens.c:
+    #
+    # backend = SANE_BACKENDS / "libsane-fujitsu.1.so"
+    # return backend.exists() and hasattr(
+    #     ctypes.CDLL(str(backend)), "sanei_vens_<name>"
+    # )
 
 
 def sane_environment(config_dir: Path) -> dict[str, str]:
