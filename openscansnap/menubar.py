@@ -12,8 +12,10 @@ import functools
 import logging
 import math
 import os
+import platform
 import socket
 import sys
+import time
 from collections.abc import Callable
 from enum import Enum, StrEnum, auto
 from pathlib import Path
@@ -77,10 +79,13 @@ from PyObjCTools import AppHelper
 
 from . import (
     APP_NAME,
+    __version__,
+    activity,
     appicon,
     bundle,
     config,
     job,
+    logs,
     monitor,
     pages,
     review,
@@ -175,7 +180,6 @@ REFRESH_SECONDS = 0.25
 # reservation by itself within 30 s.
 QUIT_WAIT_SECONDS = 2.0
 LOG_FILE = config.LOG_DIR / "open-scansnap.log"
-LOG_FORMAT = "%(asctime)s %(name)s %(levelname)s %(message)s"
 STDERR_FD = 2  # the process's standard error, which native libraries write to
 QUIET_LOGGERS = ("fontTools", "ocrmypdf")
 # Scan window, in points
@@ -490,7 +494,7 @@ def confirm(title: str, body: str, action: str) -> bool:
     panel.addButtonWithTitle_(action)
     panel.addButtonWithTitle_(TEXT["cancel"])
     NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
-    return panel.runModal() == NSAlertFirstButtonReturn
+    return activity.answer(panel) == NSAlertFirstButtonReturn
 
 
 def alert(title: str, body: str) -> None:
@@ -499,7 +503,7 @@ def alert(title: str, body: str) -> None:
     panel.setMessageText_(title)
     panel.setInformativeText_(body)
     NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
-    panel.runModal()
+    activity.answer(panel)
 
 
 class MenuBar(NSObject):
@@ -513,6 +517,7 @@ class MenuBar(NSObject):
         self.reviewed = latest.name if latest else None  # the scan shown last
         self.seen = Snapshot()  # counters already acted on
         self.quit_state = QuitState.RUNNING
+        self.quitting_since = 0.0  # time.monotonic() when quitting began
         # macOS asked to quit (applicationShouldTerminate_) and waits for
         # replyToApplicationShouldTerminate_ once the quit is done
         self.reply_when_done = False
@@ -919,7 +924,7 @@ class MenuBar(NSObject):
         panel.addButtonWithTitle_(TEXT["cancel"])
         panel.window().setInitialFirstResponder_(field)
         NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
-        if panel.runModal() != NSAlertFirstButtonReturn:
+        if activity.answer(panel) != NSAlertFirstButtonReturn:
             return
         try:
             scanner.set_password(str(field.stringValue()))
@@ -1005,6 +1010,12 @@ class MenuBar(NSObject):
         if reviewing and reviewing.has_changes() and not reviewing.discard_changes():
             return False
         self.window.orderOut_(None)
+        snapshot = self.monitor.snapshot
+        log.info(
+            "quitting; PDFs to finish first: %d",
+            snapshot.making + (snapshot.state == State.SCANNING),
+        )
+        self.quitting_since = time.monotonic()
         self.monitor.stop(QUIT_WAIT_SECONDS)
         self.quit_state = QuitState.FINISHING
         return True
@@ -1020,6 +1031,7 @@ class MenuBar(NSObject):
             return
         NSStatusBar.systemStatusBar().removeStatusItem_(self.item)
         self.quit_state = QuitState.DONE
+        log.info("quit after %.1f s", time.monotonic() - self.quitting_since)
         app = NSApplication.sharedApplication()
         if self.reply_when_done:
             app.replyToApplicationShouldTerminate_(True)
@@ -1112,22 +1124,32 @@ def use_debug_logging(on: bool) -> None:
 
 
 def main() -> None:
+    # Create the shared application first so every later request gets this
+    # subclass, which logs user actions.
+    app = activity.App.sharedApplication()
     bundle.use_bundled_tools()
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-    logging.basicConfig(filename=LOG_FILE, level=logging.INFO, format=LOG_FORMAT)
     # An exception in Python code AppKit calls (a table's rows, a timer) ends
     # the app; the traceback is the only record of why. PyObjC and Python
     # write such tracebacks, and a fatal error's, to stderr, as libraries
     # such as Leptonica write their errors: send stderr, Python's and the
     # process's, to the log, which an app's stderr otherwise never reaches.
-    stream = open(LOG_FILE, "a", buffering=1)  # noqa: SIM115 - the app's life
+    stream = logs.to_file(LOG_FILE)
     os.dup2(stream.fileno(), STDERR_FD)
     sys.stderr = stream
     faulthandler.enable(stream)
     objc.options.verbose = True
     for chatty in QUIET_LOGGERS:  # a line per font table and step of every PDF
         logging.getLogger(chatty).setLevel(logging.WARNING)
-    app = NSApplication.sharedApplication()
+    log.info(
+        "%s %s started: %s, SANE %s, macOS %s, Python %s",
+        APP_NAME,
+        __version__,
+        "app" if bundle.FROZEN else f"checkout {bundle.ROOT}",
+        bundle.SANE_PREFIX,
+        platform.mac_ver()[0],
+        platform.python_version(),
+    )
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)  # no Dock icon
     app.setApplicationIconImage_(appicon.image())  # in alerts, also outside the .app
     try:

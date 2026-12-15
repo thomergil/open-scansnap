@@ -27,7 +27,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import __version__, config, files, job, pages, sane
+from . import __version__, config, files, job, logs, pages, sane
 from .options import Options, ScanMode
 
 log = logging.getLogger(__name__)
@@ -180,7 +180,6 @@ class Store:
                 with contextlib.suppress(OSError):
                     folder.rmdir()  # still empty: the rename did not happen
             raise
-        log.info("kept the scan for review")
         self.prune()
         return replace(scan, folder=folder)
 
@@ -239,6 +238,19 @@ class Store:
         the PDF unchanged, when it was moved or deleted, when every page
         would be left out, or when making it fails; and, the PDF updated,
         when its review could not follow (job.PdfSaved)."""
+        chosen = ", ".join(f"side {n}: {c}" for n, c in sorted(choices.items()))
+        with (
+            logs.for_scan(scan.pdf.stem),
+            logs.timed(log, f"making the PDF again, as chosen in review ({chosen})"),
+        ):
+            return self._remake(scan, choices, progress)
+
+    def _remake(
+        self,
+        scan: Scan,
+        choices: dict[int, job.Choice],
+        progress: job.Progress | None,
+    ) -> Path:
         pdf = checked_pdf(scan.pdf)
         try:
             gone = pdf is None or pdf.is_symlink() or not pdf.is_file()
@@ -250,7 +262,7 @@ class Store:
             raise sane.ScanError(
                 f"{scan.pdf.name} was moved or deleted from {scan.pdf.parent}"
             )
-        sides = [scan.side_image(side.number) for side in scan.sides]
+        sides = {side.number: scan.side_image(side.number) for side in scan.sides}
         try:
             staging = Path(tempfile.mkdtemp(prefix=NEW_PREFIX, dir=scan.folder))
         except OSError as e:
@@ -268,7 +280,6 @@ class Store:
             commit(scan.folder, staging, pdf)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
-        log.info("made the PDF again, as chosen in review")
         return pdf
 
     def preview(self, scan: Scan, number: int, choice: job.Choice) -> Path:
@@ -285,16 +296,19 @@ class Store:
         numbers = list(
             range(first + 1, min(first + job.SIDES_PER_SHEET, len(scan.sides)) + 1)
         )
-        choices = {  # by place in the sheet; the other side is not made
-            place: choice if n == number else job.LEAVE_OUT
-            for place, n in enumerate(numbers, 1)
+        choices = {  # the other side is not made
+            n: choice if n == number else job.LEAVE_OUT for n in numbers
         }
-        sides = [scan.side_image(n) for n in numbers]
+        sides = {n: scan.side_image(n) for n in numbers}
         folder = scan.folder / PREVIEWS
         folder.mkdir(mode=files.PRIVATE_DIR, exist_ok=True)
         if folder.is_symlink():  # the store is never worked through a link
             raise sane.ScanError(f"{folder} is a link; not used")
-        with tempfile.TemporaryDirectory(prefix=NEW_PREFIX, dir=folder) as work:
+        with (
+            logs.for_scan(scan.pdf.stem),
+            logs.timed(log, f"preview of side {number} as {choice}"),
+            tempfile.TemporaryDirectory(prefix=NEW_PREFIX, dir=folder) as work,
+        ):
             assembled = job.assemble(sides, Path(work), scan.options, None, choices)
             page = assembled.pages[0]  # the one side made, kept as chosen
             target = folder / (
@@ -323,7 +337,7 @@ def staged(
     scan: Scan,
     choices: dict[int, job.Choice],
     staging: Path,
-    sides: list[Path],
+    sides: dict[int, Path],
     progress: job.Progress | None,
 ) -> job.Assembled:
     """The remade pages, thumbnails and record, in staging."""

@@ -69,7 +69,7 @@ from AppKit import (
 )
 from Foundation import NSObject
 
-from . import job, monitor, pages, review
+from . import activity, job, monitor, pages, review
 from .options import ScanMode
 
 MENU_TITLE = "Review last scan…"  # the menu item that opens this window
@@ -766,7 +766,7 @@ class ReviewWindow(NSObject):
         # the safe one first: Return keeps editing, Escape too
         alert.addButtonWithTitle_(TEXT["keep_editing"])
         alert.addButtonWithTitle_(TEXT["discard_button"]).setKeyEquivalent_("d")
-        return alert.runModal() == NSAlertSecondButtonReturn
+        return activity.answer(alert) == NSAlertSecondButtonReturn
 
     def windowWillClose_(self, _notification) -> None:
         self.drop_preview()

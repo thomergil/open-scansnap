@@ -19,7 +19,7 @@ from pathlib import Path
 from ocrmypdf.exceptions import ExitCodeException
 from PIL import Image
 
-from . import languages, pages, pdf, sane, sheet, showthrough
+from . import languages, logs, pages, pdf, sane, sheet, showthrough
 from .options import LANGUAGE_SEPARATOR, Options, ScanMode, ShowThrough
 
 OUTPUT_NAME = "scan_%Y-%m-%d_%H%M%S"
@@ -151,21 +151,23 @@ def scan(options: Options, device_name: str, keep_raw: Path | None = None) -> Ba
             "install it with: brew install tesseract tesseract-lang"
         )
     stem = time.strftime(OUTPUT_NAME)
-    sides_dir = Path(tempfile.mkdtemp(prefix=SIDES_PREFIX))
-    stopped = None
-    try:
-        sides = sane.scan(sides_dir, device_name)
-    except sane.ScanStopped as e:
-        sides, stopped = e.pages, e
-    except BaseException:
-        shutil.rmtree(sides_dir, ignore_errors=True)  # nothing was scanned
-        raise
-    if keep_raw is not None and sides:
-        raw = keep_raw / stem
-        raw.mkdir(parents=True, exist_ok=True)
-        for side in sides:
-            shutil.copy2(side, raw / side.name)
-        log.info("raw sides kept in %s", raw)
+    with logs.for_scan(stem):
+        sides_dir = Path(tempfile.mkdtemp(prefix=SIDES_PREFIX))
+        stopped = None
+        try:
+            with logs.timed(log, f"scanning on {device_name}"):
+                sides = sane.scan(sides_dir, device_name)
+        except sane.ScanStopped as e:
+            sides, stopped = e.pages, e
+        except BaseException:
+            shutil.rmtree(sides_dir, ignore_errors=True)
+            raise
+        if keep_raw is not None and sides:
+            raw = keep_raw / stem
+            raw.mkdir(parents=True, exist_ok=True)
+            for side in sides:
+                shutil.copy2(side, raw / side.name)
+            log.info("raw sides kept in %s", raw)
     return Batch(stem, sides_dir, sides, stopped)
 
 
@@ -185,22 +187,38 @@ def finish(
     is written, while the sides and pages still exist (review.Store.keep); a
     failure there is logged, the PDF stands. A batch whose scanning stopped
     partway raises PdfSaved: its PDF holds the sides scanned before."""
+    with logs.for_scan(batch.stem), logs.timed(log, "making the PDF"):
+        return _finish(batch, out_dir, options, progress, keep)
+
+
+def _finish(
+    batch: Batch,
+    out_dir: Path,
+    options: Options,
+    progress: Progress | None,
+    keep: Callable[[Path, Assembled, Batch, Options], None] | None,
+) -> Path:
     stem, sides_dir, stopped = batch.stem, batch.sides_dir, batch.stopped
     path = None
     try:
         with tempfile.TemporaryDirectory() as pages_dir:
-            assembled = assemble(batch.sides, Path(pages_dir), options, progress)
+            assembled = assemble(
+                dict(enumerate(batch.sides, 1)), Path(pages_dir), options, progress
+            )
             if assembled.pages:
                 out_dir.mkdir(parents=True, exist_ok=True)
                 path = claim_path(out_dir, stem)
                 try:
-                    write_pdf(assembled, path, options)
+                    with logs.timed(log, "writing the PDF"):
+                        write_pdf(assembled, path, options)
                 except BaseException:
                     path.unlink()
                     raise
+                log.info("saved %s: %d pages", path, len(assembled.pages))
                 if keep is not None:
                     try:
-                        keep(path, assembled, batch, options)
+                        with logs.timed(log, "keeping the scan for review"):
+                            keep(path, assembled, batch, options)
                     except Exception:
                         log.exception("cannot keep the scan for review")
     except KeyboardInterrupt:
@@ -246,19 +264,20 @@ def describe(error: Exception) -> str:
 
 
 def assemble(
-    sides: list[Path],
+    sides: Mapping[int, Path],
     pages_dir: Path,
     options: Options,
     progress: Progress | None = None,
     choices: Mapping[int, Choice] | None = None,
 ) -> Assembled:
-    """Prepare each side into pages_dir, dropping the blank ones. The sides
-    come front, back, front, back (duplex); each sheet's two sides are
-    cropped, cleaned of each other's show-through and turned upright
-    together, as far as options ask. Each page goes to pages_dir as soon as
-    it is ready, so a long batch does not pile up in memory. choices maps a
-    side's number to its own choice: stored in that ScanMode (and kept
-    though blank), or LEAVE_OUT."""
+    """Prepare each side into pages_dir, dropping the blank ones. sides maps
+    each side's number in the scan to its image; they come front, back,
+    front, back (duplex); each sheet's two sides are cropped, cleaned of
+    each other's show-through and turned upright together, as far as
+    options ask. Each page goes to pages_dir as soon as it is ready, so a
+    long batch does not pile up in memory. choices maps a side's number to
+    its own choice: stored in that ScanMode (and kept though blank), or
+    LEAVE_OUT."""
     choices = choices or {}
     settings, options = options, options.in_effect()  # per side: its own mode's
     saved, results = [], []
@@ -266,15 +285,18 @@ def assemble(
     installed = (
         set(pages.installed_languages()) if options.automatic_language else set()
     )
-    sheets = math.ceil(len(sides) / SIDES_PER_SHEET)
-    for first in range(0, len(sides), SIDES_PER_SHEET):
+    numbered = list(sides.items())
+    sheets = math.ceil(len(numbered) / SIDES_PER_SHEET)
+    for first in range(0, len(numbered), SIDES_PER_SHEET):
+        started = time.monotonic()
         if progress is not None:
             progress(first // SIDES_PER_SHEET + 1, sheets)
-        sheet_sides = sides[first : first + SIDES_PER_SHEET]
-        dpi = resolution(sheet_sides[0])
+        sheet_sides = numbered[first : first + SIDES_PER_SHEET]
+        numbers = [number for number, _ in sheet_sides]
+        dpi = resolution(sheet_sides[0][1])
         images = []
-        for side in sheet_sides:
-            with Image.open(side) as image:
+        for number, side in sheet_sides:
+            with logs.for_side(number), Image.open(side) as image:
                 image = image.convert("RGB")
                 if options.straighten:
                     image = sheet.straighten_and_crop(image, dpi)
@@ -294,14 +316,17 @@ def assemble(
         # against the backing, straightened it only roughly. As scanned
         # keeps every side whole, whatever a side's choice; a side without
         # text keeps the edges' turn.
-        for index, number in enumerate(range(first + 1, first + 1 + len(both))):
+        tilts: list[float | None] = [None] * len(both)
+        for index, number in enumerate(numbers):
             if not (
                 options.straighten
                 and side_options(settings, choices.get(number)).level_text
             ):
                 continue
-            tilt = text_turn(both[index].deciding)
+            with logs.for_side(number):
+                tilt = text_turn(both[index].deciding)
             if tilt is not None:
+                tilts[index] = tilt
                 both[index] = both[index].turned_level(tilt, pages.edge_band(dpi))
         detections = [pages.Detection(side.deciding, dpi) for side in both]
         side_languages = [language_of(side, options, installed) for side in detections]
@@ -310,8 +335,8 @@ def assemble(
             turns = sheet_turns(detections, side_languages)
         elif options.upright:  # one side: turned here, from its own detection
             turns = [pages.orientation(detections[0], side_languages[0]) or 0]
-        for number, (side, turn, language) in enumerate(
-            zip(both, turns, side_languages), first + 1
+        for number, side, turn, language, tilt in zip(
+            numbers, both, turns, side_languages, tilts
         ):
             choice = choices.get(number)
             if choice == LEAVE_OUT:
@@ -319,11 +344,18 @@ def assemble(
                 results.append(SideResult(number, None, LEFT_OUT, None))
                 continue
             chosen = replace(side_options(settings, choice), language=language)
-            result = prepare_side(side, dpi, chosen, pages_dir, number, turn)
+            with logs.for_side(number):
+                result = prepare_side(side, dpi, chosen, pages_dir, number, turn, tilt)
             results.append(result)
             if result.page is not None:
                 saved.append(result.page)
                 read_in.update(dict.fromkeys(language.split(LANGUAGE_SEPARATOR)))
+        log.info(
+            "sheet %d of %d: %.1f s",
+            first // SIDES_PER_SHEET + 1,
+            sheets,
+            time.monotonic() - started,
+        )
     return Assembled(saved, LANGUAGE_SEPARATOR.join(read_in), results)
 
 
@@ -344,8 +376,6 @@ def text_turn(side: Image.Image) -> float | None:
     except sane.ScanError as e:  # without a measure, the side keeps the edges' turn
         log.warning("text tilt not measured: %s", e)
         return None
-    if tilt is not None:
-        log.debug("text tilt %.2f degrees, turned level", math.degrees(tilt))
     return tilt
 
 
@@ -393,19 +423,24 @@ def prepare_side(
     pages_dir: Path,
     number: int,
     turn: int | None,
+    tilt: float | None = None,
 ) -> SideResult:
     """The side's page (SheetSide.prepared), saved to pages_dir, or none
-    when it is blank."""
+    when it is blank. tilt, the turn its text was levelled by (radians),
+    is only logged."""
     page = side.prepared(dpi, options, turn)
     if page is None:
         log.info("side %d: blank, dropped", number)
         return SideResult(number, None, BLANK, None)
     log.info(
-        "side %d: %s (%s, %.0f words read)",
+        "side %d: %s (%s, %.0f words read), read in %s, turned %d°%s",
         number,
         page.mode,
         page.method,
         page.readable_words,
+        options.language,
+        turn or 0,
+        "" if tilt is None else f", text levelled by {math.degrees(tilt):.2f}°",
     )
     return SideResult(
         number, page.mode, page.method, pdf.save_page(page, pages_dir, number)

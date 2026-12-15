@@ -14,6 +14,7 @@ from pathlib import Path
 # PyInstaller unpacks the app's files here; sys._MEIPASS is its documented name
 FROZEN = getattr(sys, "frozen", False)
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parent.parent
+HOMEBREW = Path("/opt/homebrew/opt")
 SANE_PREFIX = ROOT / "sane-prefix"
 SCANIMAGE = SANE_PREFIX / "bin" / "scanimage"
 LIBSANE = (
@@ -26,10 +27,12 @@ LIBSANE = (
 # fujitsu backend is not where the build put it.
 SANE_BACKENDS = SANE_PREFIX / "lib" / "sane"
 TESSERACT = ROOT / "tesseract"
-# Leptonica, which Tesseract links: the app carries it beside its other
-# libraries; a checkout finds it through the system's library search
-# (ctypes.util.find_library)
+# Leptonica, which Tesseract links against. The app bundles it beside its
+# other libraries. A checkout finds it with ctypes.util.find_library, or
+# else in Homebrew's location, because a non-Homebrew Python does not
+# search Homebrew's libraries.
 LEPTONICA = "leptonica"
+HOMEBREW_LEPTONICA = HOMEBREW / "leptonica" / "lib" / "libleptonica.dylib"
 # its file name in the app, as Tesseract links it (major version 6); a
 # Leptonica that renames it fails the build's self-test
 LEPTONICA_IN_APP = ROOT / "libleptonica.6.dylib"
@@ -40,7 +43,9 @@ def leptonica() -> Path | None:
     if FROZEN:
         return LEPTONICA_IN_APP if LEPTONICA_IN_APP.exists() else None
     found = ctypes.util.find_library(LEPTONICA)
-    return Path(found) if found else None
+    if found:
+        return Path(found)
+    return HOMEBREW_LEPTONICA if HOMEBREW_LEPTONICA.exists() else None
 
 
 def sane_environment(config_dir: Path) -> dict[str, str]:
