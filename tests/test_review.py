@@ -490,8 +490,8 @@ class PreviewTest(StoredScan):
         with mock.patch.object(job, "assemble", side_effect=assemble) as made:
             self.store.preview(kept, 4, ScanMode.GRAY)
         sides, _pages_dir, _options, _progress, choices = made.call_args.args
-        self.assertEqual(sides, [kept.side_image(3), kept.side_image(4)])
-        self.assertEqual(choices, {1: job.LEAVE_OUT, 2: ScanMode.GRAY})
+        self.assertEqual(sides, {3: kept.side_image(3), 4: kept.side_image(4)})
+        self.assertEqual(choices, {3: job.LEAVE_OUT, 4: ScanMode.GRAY})
 
     def test_previews_through_a_link_are_refused(self):
         kept = self.keep()

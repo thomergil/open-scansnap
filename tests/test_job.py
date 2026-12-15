@@ -89,13 +89,13 @@ class AssembleTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
-        self.sides = []
+        self.sides = {}
         for number, image in enumerate(
             (scan(page(False), 1.0), scan(page(False), -1.0, seed=1)), 1
         ):
             path = self.tmp / f"page{number:04d}.tif"
             image.save(path, dpi=(DPI, DPI))
-            self.sides.append(path)
+            self.sides[number] = path
 
     def assemble(self, **changes) -> list[tuple[float, float]]:
         """The PDF's page sizes, in inches."""
@@ -284,12 +284,14 @@ class AssembleTest(unittest.TestCase):
     def test_text_turns_the_side_as_scanned_and_as_cleaned_alike(self):
         # a black and white page's ink comes from the side as scanned, its
         # decisions from the cleaned side: they must line up
-        with Image.open(self.sides[0]) as raw:
+        with Image.open(self.sides[1]) as raw:
             straight = sheet.straighten_and_crop(raw.convert("RGB"), DPI).size
         for show_through in ShowThrough:
             got = []
 
-            def prepare_side(side, dpi, options, pages_dir, number, turn, got=got):
+            def prepare_side(
+                side, dpi, options, pages_dir, number, turn, tilt=None, got=got
+            ):
                 got.append(side)
                 page = pages_dir / f"{number}.png"
                 return job.SideResult(number, pages.Mode.LINEART, "otsu", page)
@@ -333,7 +335,7 @@ class AssembleTest(unittest.TestCase):
     def test_each_side_is_read_in_its_language_and_the_pdf_in_all(self):
         read_in = []
 
-        def prepare_side(side, dpi, options, pages_dir, number, turn):
+        def prepare_side(side, dpi, options, pages_dir, number, turn, tilt=None):
             read_in.append(options.language)
             page = pages_dir / f"{number}.png"
             return job.SideResult(number, pages.Mode.LINEART, "otsu", page)
@@ -372,9 +374,9 @@ class AssembleTest(unittest.TestCase):
         blank = self.tmp / "blank.tif"
         Image.new("RGB", (2550, 3300), "white").save(blank, dpi=(DPI, DPI))
         options = replace(config.default_options(), language="eng")
-        dropped = job.assemble([blank], self.tmp, options).sides[0]
+        dropped = job.assemble({1: blank}, self.tmp, options).sides[0]
         self.assertEqual(dropped.method, job.BLANK)
-        kept = job.assemble([blank], self.tmp, options, choices={1: ScanMode.GRAY})
+        kept = job.assemble({1: blank}, self.tmp, options, choices={1: ScanMode.GRAY})
         self.assertEqual(kept.sides[0].mode, pages.Mode.GRAY)
 
     def test_each_sheet_is_told_as_it_is_begun(self):
@@ -387,7 +389,7 @@ class AssembleTest(unittest.TestCase):
             mock.patch.object(job, "sheet_turns", return_value=[0, 0]),
         ):
             job.assemble(
-                self.sides * 2,  # two sheets
+                dict(enumerate([*self.sides.values()] * 2, 1)),  # two sheets
                 self.tmp,
                 config.default_options(),
                 lambda sheet, sheets: told.append((sheet, sheets)),

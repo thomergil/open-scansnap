@@ -1,0 +1,33 @@
+[project]
+name = "open-scansnap"
+version = "0.1.5"
+description = "Scan from a ScanSnap scanner on your Mac without ScanSnap Home"
+license = "MIT"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "img2pdf",
+    "numpy",
+    "ocrmypdf",
+    "pikepdf",
+    "pillow",
+    "scikit-image",
+    "pyobjc-framework-Cocoa; sys_platform == 'darwin'",
+    "tomli-w",
+    "pypdfium2",
+    "pyobjc-framework-ServiceManagement; sys_platform == 'darwin'",
+    "scipy",
+    "psutil",
+    "py3langid",
+]
+
+[project.scripts]
+open-scansnap = "openscansnap.__main__:main"
+open-scansnap-app = "openscansnap.menubar:main"
+
+[build-system]
+requires = ["uv_build>=0.13.15,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "openscansnap"
+module-root = ""
