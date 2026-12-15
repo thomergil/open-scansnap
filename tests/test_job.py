@@ -35,6 +35,19 @@ QUARTER, HALF = 90, 180
 TOLERANCE_INCHES = 0.05
 
 
+class PdfLanguagesTest(unittest.TestCase):
+    def test_every_language_told_once_in_the_order_they_came(self):
+        self.assertEqual(job.pdf_languages(["nld", "deu+eng", "nld"]), "nld+deu+eng")
+
+    def test_a_page_whose_language_is_not_told_adds_none(self):
+        self.assertEqual(job.pdf_languages([None, "nld", None]), "nld")
+
+    def test_fallback_when_no_page_told_a_language(self):
+        for told in ([None, None], []):
+            with self.subTest(told=told):
+                self.assertEqual(job.pdf_languages(told), languages.FALLBACK)
+
+
 class SheetTurnsTest(unittest.TestCase):
     def turns(self, front: int | None, back: int | None) -> list[int]:
         with mock.patch.object(
@@ -312,9 +325,8 @@ class AssembleTest(unittest.TestCase):
         blank = Image.new("RGB", (2550, 3300), "white")
         options = replace(config.default_options(), language=AUTOMATIC_LANGUAGE)
         with mock.patch.object(languages, "detect") as detect:
-            self.assertEqual(
-                job.language_of(pages.Detection(blank, DPI), options, {"eng", "nld"}),
-                languages.FALLBACK,
+            self.assertIsNone(
+                job.language_of(pages.Detection(blank, DPI), options, {"eng", "nld"})
             )
         detect.assert_not_called()
 

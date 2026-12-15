@@ -19,7 +19,9 @@ from .options import LANGUAGE_SEPARATOR
 
 log = logging.getLogger(__name__)
 
-FALLBACK = "eng"  # when nothing can be told: a page with little text
+# A side whose language cannot be told is read in this; so is a PDF none of
+# whose pages names a language
+FALLBACK = "eng"
 LATIN = "Latin"
 OSD_SCRIPT = re.compile(r"^Script: (\w+)$", re.MULTILINE)
 # The bundled languages (packaging/macos/languages.txt and English) by script,
@@ -63,25 +65,28 @@ LEAST_TEXT = 20  # characters py3langid needs to tell a language
 MIN_CONFIDENCE = 0.5
 
 
-def detect(side: pages.Detection, installed: set[str]) -> str:
-    """Return the side's Tesseract language(s), joined by LANGUAGE_SEPARATOR.
+def detect(side: pages.Detection, installed: set[str]) -> str | None:
+    """Return the side's Tesseract language(s), joined by LANGUAGE_SEPARATOR,
+    or None when they cannot be told.
 
     Only installed languages are considered. The side is turned upright as
     the orientation report proposes before OCR. Latin-script text is OCRed
     in English, which is enough for identification; other scripts are OCRed
     in all their candidate languages. If there is too little text or the
-    guess is not confident, return FALLBACK for Latin script, or all of the
-    script's installed languages otherwise.
+    guess is not confident, return None for Latin script, or all of the
+    script's installed languages otherwise. None too for a script no
+    installed language is written in.
     """
     script = page_script(side.report) or LATIN  # Little text: assume Latin.
     candidates = [c for c in SCRIPT_LANGUAGES.get(script, ()) if c in installed]
     if len(candidates) <= 1:
-        return candidates[0] if candidates else FALLBACK
+        return candidates[0] if candidates else None
     reading = FALLBACK if script == LATIN else LANGUAGE_SEPARATOR.join(candidates)
+    untold = None if script == LATIN else reading
     upright = pages.turned_ink(side.ink, pages.proposed_turn(side.report))
     text = pages.read_text(upright, side.dpi, reading)
     if len(text.strip()) < LEAST_TEXT:
-        return FALLBACK if script == LATIN else reading
+        return untold
     identifier = language_identifier()
     identifier.set_languages(sorted({ISO[code] for code in candidates}))
     scores = dict(identifier.rank(text))
@@ -95,7 +100,7 @@ def detect(side: pages.Detection, installed: set[str]) -> str:
             iso,
             confidence,
         )
-        return FALLBACK if script == LATIN else reading
+        return untold
     found = LANGUAGE_SEPARATOR.join(code for code in candidates if ISO[code] in alike)
     log.debug("language: %s (%s script)", found, script)
     return found
