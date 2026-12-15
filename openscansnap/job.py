@@ -263,7 +263,8 @@ def scan(options: Options, target: sane.Target, keep_raw: Path | None = None) ->
     return Batch(stem, sides_dir, sides, stopped, target.model)
 
 
-# Told, as each sheet is begun, its number (from 1) and the batch's sheets
+# Progress callback: called with the step number (from 1) and the total
+# number of steps (sheets in a scan, or pages in a review update).
 Progress = Callable[[int, int], None]
 
 

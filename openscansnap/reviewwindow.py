@@ -104,7 +104,7 @@ TEXT = {
     "close": "Close",
     "update": "Update PDF",
     "updating": "Updating the PDF…",
-    "updating_sheet": "Updating the PDF… {sheet}/{sheets}",
+    "updating_step": "Updating the PDF… {step}/{steps}",
     "updated": "Updated {name}.",
     "failed": "Could not update the PDF: {error}",
     "behind": "The PDF is updated, but this window could not show it: click Update "
@@ -180,7 +180,8 @@ class ReviewWindow(NSObject):
         # closed by the user (a minimized window is open), from close until
         # shown again
         self.closed = True
-        self.progress: tuple[int, int] | None = None  # the update's: sheet, of sheets
+        # Update progress (job.Progress): (step, steps).
+        self.progress: tuple[int, int] | None = None
         self.previewing: Preview | None = None  # for the side shown
         self.preview_timer = None
         self.timer = None
@@ -470,17 +471,18 @@ class ReviewWindow(NSObject):
 
     @objc.python_method
     def result(self, side: job.SideResult) -> str:
-        """How the side is stored, as the list says it."""
-        if side.mode is not None:
+        """Describe how the side is stored. A side not in the PDF was left
+        out by the user if it has a page, otherwise as blank."""
+        if side.number in self.scan.pages:
             return STORED[side.mode]
-        return TEXT["by_choice"] if side.method == job.LEFT_OUT else TEXT["blank"]
+        return TEXT["blank"] if side.page is None else TEXT["by_choice"]
 
     @objc.python_method
     def left_out_heading(self, side: job.SideResult) -> str:
         """Why the side is not in the PDF, as the preview's heading says it."""
-        if side.method == job.LEFT_OUT:
-            return TEXT["by_choice_heading"]
-        return TEXT["blank_heading"]
+        if side.page is None:
+            return TEXT["blank_heading"]
+        return TEXT["by_choice_heading"]
 
     @objc.python_method
     def choice_title(self, choice: job.Choice) -> str:
@@ -585,9 +587,8 @@ class ReviewWindow(NSObject):
 
     @objc.python_method
     def drop_preview(self) -> None:
-        """Forget the preview being made: it no longer shows or reports."""
-        if self.previewing is not None:
-            self.previewing.made.cancel()  # one begun finishes unseen
+        """Stop showing the pending preview. Its page is still built, since
+        an update may need it."""
         self.previewing = None
         self.preview_spinner.stopAnimation_(None)
 
@@ -670,29 +671,19 @@ class ReviewWindow(NSObject):
     def updatePdf_(self, _sender) -> None:
         if not self.has_changes() or self.updating is not None:
             return
-        choices = self.scan.choices()
-        choices.update(self.pending)
-        # a side with no choice of its own comes out as it did: a remake
-        # repeats Automatic's decisions
-        if all(
-            choices.get(
-                side.number,
-                None if side.number in self.scan.pages else job.LEAVE_OUT,
-            )
-            == job.LEAVE_OUT
-            for side in self.scan.sides
-        ):
+        recipes, in_pdf = self.recipes_and_pages()
+        if not in_pdf:
             self.show_status(TEXT["all_left_out"])
             return
         scan, store = self.scan, self.store
         self.progress = None  # this update's own, not another PDF's
 
         def make_pdf(progress: job.Progress):
-            def told(sheet: int, sheets: int) -> None:  # to this window and the menu
-                self.told(sheet, sheets)
-                progress(sheet, sheets)
+            def told(step: int, steps: int) -> None:  # report to window and menu
+                self.told(step, steps)
+                progress(step, steps)
 
-            return store.make_pdf(scan, choices, told)
+            return store.make_pdf(scan, recipes, in_pdf, told)
 
         self.updating = self.monitor.queue_pdf(make_pdf)
         if self.previewing is not None:  # the status line is the update's now
@@ -704,13 +695,36 @@ class ReviewWindow(NSObject):
         )
         NSRunLoop.currentRunLoop().addTimer_forMode_(self.timer, NSRunLoopCommonModes)
 
+    @objc.python_method
+    def recipes_and_pages(self) -> tuple[list[job.Recipe], list[int]]:
+        """Each side's recipe and the PDF's sides, in order, as the choices
+        made say: a side given a mode, its scan recipe stored so; a side
+        left out, its recipe as it is; any other, its scan recipe."""
+        choices = self.scan.choices()
+        choices.update(self.pending)
+        recipes, in_pdf = [], []
+        for side, scan_recipe in zip(self.scan.sides, self.scan.scan_recipes):
+            choice = choices.get(side.number)
+            if choice == job.LEAVE_OUT:
+                recipes.append(side.recipe)
+                continue
+            if choice is None:
+                recipes.append(scan_recipe)
+                unchanged = side.recipe == scan_recipe
+                if unchanged and side.number not in self.scan.pages:
+                    continue  # blank, as scanned
+            else:
+                recipes.append(scan_recipe.stored_as(ScanMode(choice)))
+            in_pdf.append(side.number)
+        return recipes, in_pdf
+
     def check_(self, _timer) -> None:
         if self.updating is None:
             return
         if not self.updating.done():
             progress = self.progress
             self.status.setStringValue_(
-                TEXT["updating_sheet"].format(sheet=progress[0], sheets=progress[1])
+                TEXT["updating_step"].format(step=progress[0], steps=progress[1])
                 if progress
                 else TEXT["updating"]
             )
@@ -735,9 +749,9 @@ class ReviewWindow(NSObject):
         self.status.setStringValue_(TEXT["updated"].format(name=done.result().name))
 
     @objc.python_method
-    def told(self, sheet: int, sheets: int) -> None:
+    def told(self, step: int, steps: int) -> None:
         """The update's progress (job.Progress), from the PDF thread."""
-        self.progress = (sheet, sheets)
+        self.progress = (step, steps)
 
     @objc.python_method
     def busy(self, busy: bool) -> None:

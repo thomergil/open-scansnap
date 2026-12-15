@@ -211,7 +211,7 @@ TEXT = {
     "review_after_scan": reviewwindow.AFTER_SCAN_MENU_TITLE,
     "debug": "Debug mode",
     "making": "Processing…",
-    "making_sheet": "Processing {sheet}/{sheets}…",
+    "making_step": "Processing {step}/{steps}…",
     "ready_again": "{processing} Ready to scan again.",
     "finishing": "Finishing {n} PDF{s}, then quitting…",
     "open_debug": "Open debug folder",
@@ -322,12 +322,12 @@ def describe(snapshot: Snapshot) -> tuple[str, str]:
 
 
 def processing_line(snapshot: Snapshot) -> str:
-    """Processing 3/13…: the sheet of the PDF being made; before its first
-    sheet, Processing…"""
+    """Return a progress line such as "Processing 3/13…", or "Processing…"
+    before the first step."""
     if snapshot.progress is None:
         return TEXT["making"]
-    sheet, sheets = snapshot.progress
-    return TEXT["making_sheet"].format(sheet=sheet, sheets=sheets)
+    step, steps = snapshot.progress
+    return TEXT["making_step"].format(step=step, steps=steps)
 
 
 def folder_title(folder: Path) -> str:

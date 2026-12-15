@@ -69,7 +69,7 @@ class Snapshot:
     paper_loads: int = 0  # times paper was put in the feeder
     making: int = 0  # PDFs being made or waiting to be
     failure: str = ""  # why a PDF could not be made; kept until the next scan
-    progress: tuple[int, int] | None = None  # the PDF being made: sheet, of sheets
+    progress: tuple[int, int] | None = None  # (step, total) of current PDF
     saved: Path | None = None  # the PDF made last
     via: Via | None = None  # how the scanner is connected; None: it is not
     wifi: "Wifi | None" = None  # the scanner's Wi-Fi settings, read over USB
@@ -613,8 +613,8 @@ class Monitor:
             self.queue_pdf(make_pdf)
             self._set(state=State.READY)  # until the next reading says otherwise
 
-    def _progress(self, sheet: int, sheets: int) -> None:
-        self._set(progress=(sheet, sheets))
+    def _progress(self, step: int, steps: int) -> None:
+        self._set(progress=(step, steps))
 
     def _make_pdfs(self) -> None:
         """Make the PDFs queued (scans', and ones made again) one after the

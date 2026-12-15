@@ -106,26 +106,6 @@ class StoreTest(StoredScan):
         self.assertEqual(again.pages, kept.pages)
         self.assertEqual([s.mode for s in again.sides], [s.mode for s in kept.sides])
 
-    def test_a_side_not_in_the_pdf_reads_back_blank_or_left_out(self):
-        # blank, by nothing the user chose, has no choice; left out, by a
-        # choice, has one (the choice bridge, until step 9). Side 3's
-        # choice keeps a page in the PDF: every side here is a uniform,
-        # blank scan, so an update would else leave every page out.
-        kept = self.keep(sides=3)
-        self.assertEqual(kept.choices(), {})
-        choices = {1: job.LEAVE_OUT, 3: ScanMode.GRAY}
-        with mock.patch.object(pdf, "write", side_effect=write_pdf):
-            self.store.make_pdf(kept, choices)
-        again = self.store.latest()
-        got = again.choices()
-        self.assertEqual(got[1], job.LEAVE_OUT)
-        self.assertEqual(got[3], ScanMode.GRAY)
-        self.assertIsNone(again.page(1))
-        self.assertEqual(again.sides[0].method, job.LEFT_OUT)
-        self.assertIsNone(again.page(2))  # untouched: still blank
-        self.assertEqual(again.sides[1].method, job.BLANK)
-        self.assertIsNotNone(again.page(3))
-
     def test_a_kept_scans_measured_paint_is_stored(self):
         front, back = self.tmp / "front.tif", self.tmp / "back.tif"
         side(front, 200)
@@ -202,7 +182,7 @@ class StoreTest(StoredScan):
         Image.fromarray(noise).save(scanned, dpi=(DPI, DPI))
         recipe = job.Recipe(None, None, None, self.options, "eng")
         review.keep_side(
-            folder, scanned, job.SideResult(1, None, job.BLANK, None, recipe)
+            folder, scanned, job.SideResult(1, None, job.BLANK, None, recipe), None, {}
         )
         with Image.open(folder / review.SIDES / "0001.png") as kept:
             self.assertEqual(kept.format, "PNG")
@@ -370,19 +350,32 @@ class StoreTest(StoredScan):
 
 
 class MakePdfTest(StoredScan):
-    def test_the_pdf_is_made_again_as_chosen(self):
-        kept = self.keep()
+    """Tests for Update PDF, which replaces the old PDF with one built from
+    the store's pages."""
+
+    def changed(self, kept: review.Scan, **modes: ScanMode) -> list[job.Recipe]:
+        """Return kept's recipes, with side_N set to the given modes."""
+        recipes = list(kept.scan_recipes)
+        for name, mode in modes.items():
+            number = int(name.removeprefix("side_"))
+            recipes[number - 1] = recipes[number - 1].stored_as(mode)
+        return recipes
+
+    def test_the_pdf_is_made_again_of_the_pages_chosen(self):
+        kept = self.keep()  # Side 1 is a color page, side 2 is blank.
         kept.pdf.chmod(0o640)  # the user's own permissions (not a new file's): kept
-        choices = {1: job.LEAVE_OUT, 2: ScanMode.COLOR}  # the blank side brought back
+        recipes = self.changed(kept, side_2=ScanMode.COLOR)  # Restore side 2.
         with mock.patch.object(pdf, "write", side_effect=write_pdf) as written:
-            self.assertEqual(self.store.make_pdf(kept, choices), kept.pdf)
+            self.assertEqual(self.store.make_pdf(kept, recipes, [2]), kept.pdf)
         self.assertEqual(kept.pdf.read_bytes(), b"one page")
         self.assertEqual(len(written.call_args.args[0]), 1)
         again = self.store.latest()
-        self.assertEqual([s.mode for s in again.sides], [None, pages.Mode.COLOR])
-        self.assertEqual(again.choices(), choices)
-        self.assertIsNone(again.page(1))
-        self.assertIsNotNone(again.page(2))
+        self.assertEqual(again.pages, (2,))
+        self.assertEqual([s.recipe for s in again.sides], recipes)
+        self.assertEqual(again.page(1), None)  # Excluded, but its page is kept.
+        self.assertEqual(again.sides[0].page, kept.sides[0].page)
+        self.assertEqual(again.sides[1].mode, pages.Mode.COLOR)
+        self.assertEqual(again.choices(), {1: job.LEAVE_OUT, 2: ScanMode.COLOR})
         self.assertEqual(
             sorted(p.name for p in kept.pdf.parent.glob(f".{kept.pdf.stem}*")), []
         )  # nothing left beside the PDF
@@ -391,12 +384,51 @@ class MakePdfTest(StoredScan):
             [p.name for p in kept.folder.iterdir() if p.name.startswith(".")], []
         )  # nor in the store
 
+    def test_a_page_whose_recipe_did_not_change_is_the_same_file(self):
+        kept = self.keep()
+        page = kept.page(1)
+        before = page.stat()
+        recipes = self.changed(kept, side_2=ScanMode.GRAY)
+        with mock.patch.object(pdf, "write", side_effect=write_pdf) as written:
+            self.store.make_pdf(kept, recipes, [1, 2])
+        self.assertEqual(written.call_args.args[0][0], page)
+        again = self.store.latest()
+        self.assertEqual(again.page(1), page)
+        after = page.stat()
+        self.assertEqual(
+            (after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns)
+        )
+
+    def test_an_update_makes_no_page_already_made_or_being_made(self):
+        kept = self.keep(sides=3)
+        recipes = self.changed(kept, side_2=ScanMode.GRAY, side_3=ScanMode.GRAY)
+        with (
+            mock.patch.object(job, "store_side", wraps=job.store_side) as stored,
+            mock.patch.object(pdf, "write", side_effect=write_pdf),
+        ):
+            self.store.page(kept, 2, recipes[1]).result(10)  # Finished.
+            self.store.page(kept, 3, recipes[2])  # Running or queued.
+            self.store.make_pdf(kept, recipes, [1, 2, 3])
+        self.assertEqual(stored.call_count, 2)  # Sides 2 and 3, once each.
+
+    def test_progress_counts_the_pages_waited_for(self):
+        kept = self.keep(sides=3)
+        recipes = self.changed(kept, side_2=ScanMode.GRAY, side_3=ScanMode.GRAY)
+        told = []
+        with mock.patch.object(pdf, "write", side_effect=write_pdf):
+            self.store.make_pdf(kept, recipes, [1, 2, 3], lambda *n: told.append(n))
+        self.assertEqual(told, [(1, 2), (2, 2)])
+
     def test_every_page_left_out_changes_nothing(self):
         kept = self.keep()
-        with self.assertRaisesRegex(sane.ScanError, "every page would be left out"):
-            self.store.make_pdf(kept, {1: job.LEAVE_OUT, 2: job.LEAVE_OUT})
-        self.assertEqual(kept.pdf.read_bytes(), b"the first PDF")
-        self.assertEqual(self.store.latest().choices(), {})
+        for in_pdf in ([], [2]):  # No sides, or only a blank one.
+            with (
+                self.subTest(in_pdf=in_pdf),
+                self.assertRaisesRegex(sane.ScanError, "every page would be left out"),
+            ):
+                self.store.make_pdf(kept, kept.scan_recipes, in_pdf)
+            self.assertEqual(kept.pdf.read_bytes(), b"the first PDF")
+            self.assertEqual(self.store.latest(), kept)
 
     def test_a_failed_pdf_leaves_the_first_and_says_why_in_a_line(self):
         kept = self.keep()
@@ -404,27 +436,25 @@ class MakePdfTest(StoredScan):
             mock.patch.object(pdf, "write", side_effect=OSError(28, "No space left")),
             self.assertRaisesRegex(sane.ScanError, "^\\[Errno 28\\] No space left$"),
         ):
-            self.store.make_pdf(kept, {2: ScanMode.GRAY})
+            self.store.make_pdf(kept, self.changed(kept, side_2=ScanMode.GRAY), [1, 2])
         self.assertEqual(kept.pdf.read_bytes(), b"the first PDF")
-        self.assertIsNotNone(self.store.latest().page(1))
+        self.assertEqual(self.store.latest().pages, (1,))
 
-    def test_nothing_changes_until_the_new_pages_are_all_made(self):
+    def test_a_page_that_cannot_be_made_leaves_the_first(self):
         kept = self.keep()
-        before = kept.thumbnail(1).read_bytes()
         with (
             mock.patch.object(review, "thumbnail", side_effect=OSError("disk full")),
-            self.assertRaises(sane.ScanError),
+            self.assertRaisesRegex(sane.ScanError, "disk full"),
         ):
-            self.store.make_pdf(kept, {2: ScanMode.GRAY})
+            self.store.make_pdf(kept, self.changed(kept, side_2=ScanMode.GRAY), [1, 2])
         self.assertEqual(kept.pdf.read_bytes(), b"the first PDF")
-        self.assertEqual(kept.thumbnail(1).read_bytes(), before)
-        self.assertEqual(self.store.latest().choices(), {})
+        self.assertEqual(self.store.latest(), kept)
 
     def test_a_pdf_moved_away_is_not_made_again(self):
         kept = self.keep()
         kept.pdf.rename(self.tmp / "renamed.pdf")
         with self.assertRaisesRegex(sane.ScanError, "moved or deleted"):
-            self.store.make_pdf(kept, {2: ScanMode.GRAY})
+            self.store.make_pdf(kept, self.changed(kept, side_2=ScanMode.GRAY), [1, 2])
         self.assertFalse(kept.pdf.exists())  # not made again where it was
 
     def test_a_pdf_replaced_by_a_link_is_not_made_again(self):
@@ -436,57 +466,29 @@ class MakePdfTest(StoredScan):
             mock.patch.object(pdf, "write", side_effect=write_pdf),
             self.assertRaisesRegex(sane.ScanError, "moved or deleted"),
         ):
-            self.store.make_pdf(kept, {2: ScanMode.GRAY})
+            self.store.make_pdf(kept, self.changed(kept, side_2=ScanMode.GRAY), [1, 2])
         self.assertTrue(kept.pdf.is_symlink())
         self.assertEqual(moved.read_bytes(), b"the first PDF")
 
-    def test_a_review_that_cannot_follow_its_pdf_keeps_its_old_self_whole(self):
-        for fails_at in (review.THUMBS, review.RECORD):
-            with self.subTest(fails_at=fails_at):
-                kept = self.keep(f"scan_{fails_at}")
-                pages_before = self.contents(kept.folder / review.PAGES)
-                thumbs_before = self.contents(kept.folder / review.THUMBS)
-                with (
-                    mock.patch.object(pdf, "write", side_effect=write_pdf),
-                    self.failing(kept, fails_at),
-                    self.assertLogs("openscansnap.review", "ERROR"),
-                    self.assertRaises(job.PdfSaved) as raised,
-                ):
-                    self.store.make_pdf(kept, {2: ScanMode.GRAY})
-                self.assertEqual(raised.exception.path, kept.pdf)
-                self.assertEqual(kept.pdf.read_bytes(), b"one page")  # updated
-                # the review as it was: its record, pages and thumbnails
-                self.assertEqual(review.read(kept.folder).choices(), {})
-                self.assertEqual(
-                    self.contents(kept.folder / review.PAGES), pages_before
-                )
-                self.assertEqual(
-                    self.contents(kept.folder / review.THUMBS), thumbs_before
-                )
-
-    @staticmethod
-    def contents(folder: Path) -> dict[str, bytes]:
-        return {path.name: path.read_bytes() for path in folder.iterdir()}
-
-    @staticmethod
-    def failing(kept: review.Scan, part: str):
-        """Moving the staged part (a folder, or the record) into kept's folder
-        fails, as on a full disk."""
-        rename, replace_file = Path.rename, os.replace
-
-        def failing_rename(path, target):
-            if path.name == part and path.parent != kept.folder:
-                raise OSError(28, "No space left")
-            return rename(path, target)
+    def test_a_record_that_cannot_follow_its_pdf_stays_as_it_was(self):
+        kept = self.keep()
+        replace_file = os.replace
 
         def failing_replace(source, target):
-            if Path(source).name == part and Path(target).parent == kept.folder:
+            if Path(target) == kept.folder / review.RECORD:
                 raise OSError(28, "No space left")
             return replace_file(source, target)
 
-        if part == review.RECORD:
-            return mock.patch.object(review.os, "replace", failing_replace)
-        return mock.patch.object(Path, "rename", failing_rename)
+        with (
+            mock.patch.object(pdf, "write", side_effect=write_pdf),
+            mock.patch.object(review.os, "replace", failing_replace),
+            self.assertLogs("openscansnap.review", "ERROR"),
+            self.assertRaises(job.PdfSaved) as raised,
+        ):
+            self.store.make_pdf(kept, self.changed(kept, side_2=ScanMode.GRAY), [1, 2])
+        self.assertEqual(raised.exception.path, kept.pdf)
+        self.assertEqual(kept.pdf.read_bytes(), b"pages")
+        self.assertEqual(review.read(kept.folder), kept)  # Record unchanged.
 
 
 def write_pdf(pages, path, options):
@@ -605,9 +607,8 @@ class ReplayTest(unittest.TestCase):
         pdf_path = made / "scan_1.pdf"
         pdf_path.write_bytes(b"pdf")
         batch = job.Batch("scan_1", made, sides, None, IX500)
-        cls.kept = review.Store(made / "review").keep(
-            pdf_path, assembled, batch, options
-        )
+        store = review.Store(made / "review")
+        cls.kept = store.keep(pdf_path, assembled, batch, options)
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -646,17 +647,18 @@ class ReplayTest(unittest.TestCase):
 
 class RealPdfTest(StoredScan):
     def test_a_remade_pdf_has_the_pages_chosen(self):
-        kept = self.keep()  # both sides blank: an even gray
-        options = replace(self.options, searchable=False)
-        self.store.make_pdf(replace(kept, options=options), {2: ScanMode.GRAY})
+        kept = self.keep()  # Side 2 is blank, an even gray.
+        gray = kept.scan_recipes[1].stored_as(ScanMode.GRAY)
+        gray = replace(gray, options=replace(gray.options, searchable=False))
+        self.store.make_pdf(kept, [kept.scan_recipes[0], gray], [2])
         document = pypdfium2.PdfDocument(kept.pdf)
         try:
             self.assertEqual(len(document), 1)  # the side given a mode, though blank
         finally:
             document.close()
-        self.assertEqual(
-            [s.method for s in self.store.latest().sides], [job.BLANK, ScanMode.GRAY]
-        )
+        again = self.store.latest()
+        self.assertEqual(again.pages, (2,))
+        self.assertEqual(again.sides[1].method, ScanMode.GRAY)
 
 
 if __name__ == "__main__":

@@ -231,7 +231,7 @@ class ReviewWindowTest(Offscreen):
                 self.choose(ScanMode.GRAY)
                 started = self.window.previewing.made
 
-                def fail(scan, choices, progress, failure=failure):
+                def fail(scan, *_, failure=failure):
                     raise failure
 
                 self.update(fail)  # refused at once, the preview still being made
@@ -247,7 +247,7 @@ class ReviewWindowTest(Offscreen):
         self.choose(ScanMode.GRAY)
         started = self.window.previewing.made
         with mock.patch.object(self.window, "show_image") as shown:
-            self.update(lambda scan, choices, progress: scan.pdf)
+            self.update(lambda scan, *_: scan.pdf)
             self.preview_gate.set()
             started.result() if not started.cancelled() else None
             self.window.previewCheck_(None)
@@ -325,8 +325,11 @@ class ReviewWindowTest(Offscreen):
         self.choose(job.LEAVE_OUT)
         self.select(2)
         self.choose(ScanMode.COLOR)
-        _, choices, _ = self.update(lambda scan, choices, progress: scan.pdf)
-        self.assertEqual(choices, {1: job.LEAVE_OUT, 3: ScanMode.COLOR})
+        _, recipes, in_pdf, _ = self.update(lambda scan, *_: scan.pdf)
+        scan_recipes = self.scan.scan_recipes
+        color = scan_recipes[2].stored_as(ScanMode.COLOR)
+        self.assertEqual(recipes, [scan_recipes[0], scan_recipes[1], color])
+        self.assertEqual(in_pdf, [2, 3])  # Side 1 removed, side 3 restored.
         self.assertEqual(self.window.pending, {})
         self.assertIn("Updated", self.window.status.stringValue())
 
@@ -334,7 +337,7 @@ class ReviewWindowTest(Offscreen):
         self.select(0)
         self.choose(ScanMode.GRAY)
 
-        def fail(scan, choices, progress):
+        def fail(scan, *_):
             raise sane.ScanError("No space left")
 
         self.update(fail)
@@ -462,8 +465,14 @@ class ReviewWindowTest(Offscreen):
 
     @unittest.skipUnless(shutil.which(pages.TESSERACT), "needs Tesseract")
     def test_a_page_brought_back_stays_when_automatic_is_picked_for_it(self):
-        with mock.patch.object(pdf, "write", side_effect=test_review.write_pdf):
-            self.store.make_pdf(self.scan, {3: ScanMode.GRAY})  # the blank side back
+        recipes = list(self.scan.scan_recipes)
+        recipes[2] = recipes[2].stored_as(ScanMode.GRAY)  # Restore the blank side.
+        real_page = review.Store.page.__get__(self.store)
+        with (
+            mock.patch.object(pdf, "write", side_effect=test_review.write_pdf),
+            mock.patch.object(self.store, "page", real_page),
+        ):
+            self.store.make_pdf(self.scan, recipes, [1, 2, 3])
         self.window.load(self.scan)
         self.assertIsNotNone(self.window.scan.sides[2].mode)
         self.select(2)
@@ -480,14 +489,14 @@ class ReviewWindowTest(Offscreen):
 
         shown = []
 
-        def remake(scan, choices, progress):
-            progress(1, 2)  # as the store tells it, sheet by sheet
+        def make_pdf(scan, recipes, in_pdf, progress):
+            progress(1, 2)  # Reported per page the store waits for.
             self.window.check_(None)
             shown.append(str(self.window.status.stringValue()))
             progress(2, 2)
             return scan.pdf
 
-        with mock.patch.object(self.store, "make_pdf", side_effect=remake):
+        with mock.patch.object(self.store, "make_pdf", side_effect=make_pdf):
             self.pdf_thread.run()
         self.assertEqual(shown, ["Updating the PDF… 1/2"])
         self.assertEqual(self.pdf_thread.told, [(1, 2), (2, 2)])  # the menu's too
@@ -524,7 +533,7 @@ class ReviewWindowTest(Offscreen):
         self.select(0)
         self.choose(ScanMode.GRAY)
 
-        def behind(scan, choices, progress):
+        def behind(scan, *_):
             raise job.PdfSaved("its review could not follow", scan.pdf)
 
         self.update(behind)

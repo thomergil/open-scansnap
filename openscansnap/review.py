@@ -26,6 +26,7 @@ import shutil
 import tempfile
 import threading
 import time
+from collections.abc import Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
 from itertools import repeat
@@ -51,7 +52,7 @@ PNG_COMPRESSION = 6
 SIDE_BYTES = 10_000_000
 WRITERS = 4  # sides written at once
 LAYOUT = 2  # store layout version; records without it are layout 1
-_NOT_MEASURED = object()  # Store.keep/staged: show-through was not measured
+LEFT_OUT_ERROR = "every page would be left out; the PDF stays as it is"
 
 
 class OtherLayout(ValueError):
@@ -75,9 +76,10 @@ def side_thumbnail_path(folder: Path, number: int) -> Path:
 
 
 def page_result_path(folder: Path, number: int, recipe: job.Recipe) -> Path:
-    """recipe's result for the side: its mode, method and page file's name
-    (null when blank or left out). Existing means the page is complete:
-    written last, after the page and its thumbnail are in place."""
+    """Path of the JSON result for a side's page made by recipe.
+
+    It holds the mode, method and page file name (null when blank). It is
+    written last, so its existence means the page is complete."""
     return folder / PAGES / f"{number:04d}-{recipe.key}.json"
 
 
@@ -143,7 +145,6 @@ class Scan:
     sides: tuple[job.SideResult, ...]  # current results
     scan_recipes: tuple[job.Recipe, ...]  # recipes from the original scan
     pages: tuple[int, ...]  # side numbers in the PDF, in order
-    model: sane.Model  # the scanner's, as the scan used it
 
     @property
     def name(self) -> str:
@@ -267,10 +268,6 @@ class Store:
             for part in (SIDES, PAGES, THUMBS, PAINT):
                 (new / part).mkdir(mode=files.PRIVATE_DIR)
             others = other_crops([side.recipe.crop for side in assembled.sides])
-            paints = [
-                assembled.paints.get(side.number, _NOT_MEASURED)
-                for side in assembled.sides
-            ]
             with ThreadPoolExecutor(WRITERS) as pool:  # map stops at the first failure
                 kept = tuple(
                     pool.map(
@@ -279,7 +276,7 @@ class Store:
                         batch.sides,
                         assembled.sides,
                         others,
-                        paints,
+                        repeat(assembled.paints),
                     )
                 )
             scan_recipes = tuple(side.recipe for side in kept)
@@ -292,7 +289,6 @@ class Store:
                 kept,
                 scan_recipes,
                 pages_in,
-                batch.model,
             )
             write(scan)
             folder = claim_folder(self.root, pdf.stem)
@@ -355,28 +351,47 @@ class Store:
     def make_pdf(
         self,
         scan: Scan,
-        choices: dict[int, job.Choice],
+        recipes: Sequence[job.Recipe],
+        in_pdf: Sequence[int],
         progress: job.Progress | None = None,
     ) -> Path:
-        """Make scan's PDF again with choices (a side's number to its
-        choice; the others as the scan's mode), replacing the PDF in one
-        step; the store then holds the new pages. Raises sane.ScanError,
-        the PDF unchanged, when it was moved or deleted, when every page
-        would be left out, or when making it fails; and, the PDF updated,
-        when its review could not follow (job.PdfSaved)."""
-        chosen = ", ".join(f"side {n}: {c}" for n, c in sorted(choices.items()))
+        """Rebuild scan's PDF and atomically replace the old one.
+
+        recipes has one recipe per side, in order. in_pdf lists the side
+        numbers to include, in order; sides that come out blank are left
+        out. Pages already in the store are reused, pending ones are
+        awaited, and only missing ones are made. The record is updated
+        afterwards.
+
+        Raises sane.ScanError, leaving the PDF unchanged, when the PDF was
+        moved or deleted, no page would remain, or building fails. Raises
+        job.PdfSaved when the PDF was updated but the record was not."""
+        changed = ", ".join(
+            f"side {n}: {recipe.options.mode}"
+            for n, (recipe, scan_recipe) in enumerate(
+                zip(recipes, scan.scan_recipes), 1
+            )
+            if recipe != scan_recipe
+        )
         with (
             logs.for_scan(scan.pdf.stem),
-            logs.timed(log, f"making the PDF, as chosen in review ({chosen})"),
+            logs.timed(
+                log,
+                f"making the PDF of sides {list(in_pdf)}"
+                + (f", stored as chosen ({changed})" if changed else ""),
+            ),
         ):
-            return self._make_pdf(scan, choices, progress)
+            return self._make_pdf(scan, recipes, in_pdf, progress)
 
     def _make_pdf(
         self,
         scan: Scan,
-        choices: dict[int, job.Choice],
+        recipes: Sequence[job.Recipe],
+        in_pdf: Sequence[int],
         progress: job.Progress | None,
     ) -> Path:
+        if not in_pdf:
+            raise sane.ScanError(LEFT_OUT_ERROR)
         pdf = checked_pdf(scan.pdf)
         try:
             gone = pdf is None or pdf.is_symlink() or not pdf.is_file()
@@ -388,22 +403,32 @@ class Store:
             raise sane.ScanError(
                 f"{scan.pdf.name} was moved or deleted from {scan.pdf.parent}"
             )
-        sides = {side.number: scan.side_image(side.number) for side in scan.sides}
+        made = [
+            self.page(scan, number, recipe) for number, recipe in enumerate(recipes, 1)
+        ]
+        waiting = [future for future in made if not future.done()]
         try:
-            staging = Path(tempfile.mkdtemp(prefix=NEW_PREFIX, dir=scan.folder))
-        except OSError as e:
+            for waited, future in enumerate(waiting, 1):
+                if progress is not None:
+                    progress(waited, len(waiting))
+                future.result()
+            sides = tuple(future.result() for future in made)
+            pages_in = tuple(n for n in in_pdf if sides[n - 1].page is not None)
+            if not pages_in:
+                raise sane.ScanError(LEFT_OUT_ERROR)
+            job.make_pdf([sides[n - 1] for n in pages_in], pdf)
+        except sane.ScanError:
+            raise
+        except Exception as e:
             raise sane.ScanError(job.describe(e)) from e
         try:
-            try:
-                assembled = staged(scan, choices, staging, sides, progress)
-                job.make_pdf(assembled.pages, pdf)
-            except sane.ScanError:
-                raise
-            except Exception as e:
-                raise sane.ScanError(job.describe(e)) from e
-            commit(scan.folder, staging, pdf)
-        finally:
-            shutil.rmtree(staging, ignore_errors=True)
+            write(replace(scan, sides=sides, pages=pages_in))
+        except OSError as e:
+            log.exception("the PDF is updated, but not its review")
+            raise job.PdfSaved(
+                f"Updated {pdf.name}, but its review could not follow ({e.strerror})",
+                pdf,
+            ) from e
         return pdf
 
     def page(self, scan: Scan, number: int, recipe: job.Recipe) -> Future:
@@ -437,17 +462,13 @@ class Store:
             if self._making.get(key) is made:
                 del self._making[key]
 
-    def _make_page(
-        self, scan: Scan, number: int, recipe: job.Recipe
-    ) -> job.SideResult:
+    def _make_page(self, scan: Scan, number: int, recipe: job.Recipe) -> job.SideResult:
         """Rebuild the side from the raw scan using recipe's crop, paint and
         tilt, as job.measure_sheet does, then store and record its page."""
         with (
             logs.for_scan(scan.pdf.stem),
             logs.for_side(number),
-            logs.timed(
-                log, f"making side {number}'s page as {recipe.options.mode}"
-            ),
+            logs.timed(log, f"making side {number}'s page as {recipe.options.mode}"),
         ):
             raw = scan.side_image(number)
             dpi = job.resolution(raw)
@@ -461,7 +482,7 @@ class Store:
                 prefix=NEW_PREFIX, dir=scan.folder
             ) as work:
                 made = job.store_side(side, recipe, dpi, Path(work), number)
-                return record_side(scan.folder, made, None)
+                return record_side(scan.folder, made)
 
     def _rebuilt(
         self, scan: Scan, number: int, recipe: job.Recipe, raw: Path, dpi: int
@@ -534,72 +555,6 @@ def cropped_side(raw: Path, crop: "sheet.Crop | None") -> Image.Image:
     return image if crop is None else crop.apply(image)
 
 
-def staged(
-    scan: Scan,
-    choices: dict[int, job.Choice],
-    staging: Path,
-    sides: dict[int, Path],
-    progress: job.Progress | None,
-) -> job.Assembled:
-    """The remade pages, thumbnails and record, in staging: an unchanged
-    recipe's page and thumbnail are copied from scan.folder rather than
-    rewritten (record_side's reuse_from), so commit's swap never loses one.
-    A side's paint, like every paint assemble measures, is kept straight in
-    scan.folder (it is cached under its crops, not the choices made now, so
-    it is untouched whether this update succeeds)."""
-    made = staging / "made"  # as assemble makes them; recorded from there
-    for folder in (staging / PAGES, staging / THUMBS, made):
-        folder.mkdir(mode=files.PRIVATE_DIR)
-    assembled = job.assemble(
-        sides, made, scan.options, progress, choices, model=scan.model
-    )
-    if not assembled.pages:
-        raise sane.ScanError("every page would be left out; the PDF stays as it is")
-    others = other_crops([result.recipe.crop for result in assembled.sides])
-
-    def record(result: job.SideResult, other: "sheet.Crop | None") -> job.SideResult:
-        paint = assembled.paints.get(result.number, _NOT_MEASURED)
-        if paint is not _NOT_MEASURED:
-            keep_paint(scan.folder, result.number, result.recipe.crop, other, paint)
-        return record_side(staging, result, scan.folder)
-
-    with ThreadPoolExecutor(WRITERS) as pool:  # map stops at the first failure
-        recorded = tuple(pool.map(record, assembled.sides, others))
-    # record_side moves or copies each page into staging, so the PDF is
-    # made from there, not from assemble's own (now emptied) pages_dir
-    final = job.Assembled(list(recorded), assembled.paints)
-    pages_in = tuple(result.number for result in final.pages)
-    write(replace(scan, folder=staging, sides=recorded, pages=pages_in))
-    return final
-
-
-def commit(folder: Path, staging: Path, pdf: Path) -> None:
-    """Put the staged pages, thumbnails and record in folder (paints are
-    not staged: staged() already put them straight in folder, untouched by
-    this). When this fails, the old ones go back, all of them, and
-    job.PdfSaved is raised: pdf is already updated, its review is not."""
-    done: list[tuple[Path, Path]] = []  # the renames made, to undo
-    try:
-        for part in (PAGES, THUMBS):
-            for source, target in (
-                (folder / part, staging / f"old-{part}"),
-                (staging / part, folder / part),
-            ):
-                source.rename(target)
-                done.append((source, target))
-        os.replace(staging / RECORD, folder / RECORD)
-    except OSError as e:
-        for source, target in reversed(done):
-            try:
-                target.rename(source)
-            except OSError:
-                log.exception("cannot put %s back", source.name)
-        log.exception("the PDF is updated, but not its review")
-        raise job.PdfSaved(
-            f"Updated {pdf.name}, but its review could not follow ({e.strerror})", pdf
-        ) from e
-
-
 def checked_pdf(pdf: Path) -> Path | None:
     """pdf when it can be a scan's PDF: an absolute path ending in .pdf."""
     return pdf if pdf.is_absolute() and pdf.suffix == job.PDF_SUFFIX else None
@@ -627,56 +582,38 @@ def keep_side(
     folder: Path,
     raw: Path,
     result: job.SideResult,
-    other_crop: "sheet.Crop | None" = None,
-    paint=_NOT_MEASURED,
+    other_crop: "sheet.Crop | None",
+    paints: Mapping[int, Path | None],
 ) -> job.SideResult:
-    """The scanner's side, kept losslessly, with its thumbnail (every side
-    gets one, whether or not it ends up in the PDF), its page recorded
-    (record_side), and, when show-through removal was measured for it
-    (job.Assembled.paints), its paint (keep_paint)."""
+    """Store one side: the raw side as lossless PNG, its thumbnail, its
+    page, and its paint if show-through was measured (present in paints).
+
+    Every side gets a thumbnail, whether or not it is in the PDF."""
     kept = side_image_path(folder, result.number)
     with Image.open(raw) as image:
         image.save(kept, compress_level=PNG_COMPRESSION, dpi=image.info.get("dpi"))
     thumbnail(kept, side_thumbnail_path(folder, result.number))
-    recorded = record_side(folder, result, None)
-    if paint is not _NOT_MEASURED:
+    recorded = record_side(folder, result)
+    if result.number in paints:
+        paint = paints[result.number]
         keep_paint(folder, result.number, result.recipe.crop, other_crop, paint)
     return recorded
 
 
-def record_side(
-    page_folder: Path, result: job.SideResult, reuse_from: Path | None
-) -> job.SideResult:
-    """result's page (job.assemble made it in its own temp folder) moved
-    under page_folder's PAGES, named by its recipe's key, with its
-    thumbnail beside it in THUMBS, then its result file (written last: its
-    existing means the page is complete). A blank or left-out side (no
-    page) still gets a result file, so it reads back as complete too. When
-    reuse_from already has this key's result, with a page (an unchanged
-    recipe, at an update), that page and thumbnail are copied from there
-    instead, and the one job.assemble just made is dropped: page files are
-    written once and never overwritten."""
+def record_side(folder: Path, result: job.SideResult) -> job.SideResult:
+    """Move result's page into PAGES under its recipe key, then write its
+    thumbnail and result file.
+
+    The result file is written last, so its existence means the page is
+    complete. Blank sides also get a result file. Whether the side is in
+    the PDF is stored in the record, not here."""
     recipe, number = result.recipe, result.number
-    target = page_result_path(page_folder, number, recipe)
-    if result.page is not None and reuse_from is not None:
-        existing = page_result_path(reuse_from, number, recipe)
-        if existing.is_file():
-            stored = json.loads(existing.read_text())
-            if stored["page"] is not None:
-                result.page.unlink()  # this key is already stored; drop it
-                page = page_folder / PAGES / stored["page"]
-                shutil.copyfile(reuse_from / PAGES / stored["page"], page)
-                shutil.copyfile(
-                    page_thumbnail_path(reuse_from, number, recipe),
-                    page_thumbnail_path(page_folder, number, recipe),
-                )
-                files.replace_file(target, existing.read_bytes(), files.PRIVATE_FILE)
-                return job.SideResult(number, result.mode, result.method, page, recipe)
+    target = page_result_path(folder, number, recipe)
     page = None
     if result.page is not None:
-        page = page_path(page_folder, number, recipe, result.page.suffix)
+        page = page_path(folder, number, recipe, result.page.suffix)
         shutil.move(result.page, page)
-        thumbnail(page, page_thumbnail_path(page_folder, number, recipe))
+        thumbnail(page, page_thumbnail_path(folder, number, recipe))
     files.replace_file(
         target,
         json.dumps(
@@ -786,7 +723,6 @@ def write(scan: Scan) -> None:
             for result, scan_recipe in zip(scan.sides, scan.scan_recipes)
         ],
         "pages": list(scan.pages),
-        "model": asdict(scan.model),
     }
     files.replace_file(
         scan.folder / RECORD, json.dumps(record, indent=1).encode(), files.PRIVATE_FILE
@@ -858,9 +794,4 @@ def read(folder: Path) -> Scan:
         tuple(sides),
         tuple(scan_recipes),
         tuple(int(n) for n in record["pages"]),
-        sane.Model(
-            record["model"]["name"],
-            tuple(record["model"]["options"]),
-            record["model"]["backing_beside"],
-        ),
     )
