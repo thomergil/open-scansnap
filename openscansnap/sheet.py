@@ -65,6 +65,11 @@ FOUND_SHARE = 0.5
 # random depths, 10 mm and more (an off-white letter's left side: 18 mm, its
 # fitted line turned 2.3 degrees). The cutoff lies in that gap.
 EDGE_SCATTER_MM = 6.0
+# The smallest sheet the iX500 and the S1500 feed, in both directions (PFU's
+# specifications for both). Opposite edges closer than this are not a
+# sheet's: on green card stock, darker than the S1500's backing, a bright
+# stripe 1.8 mm wide was all that read as paper (2026-12-15).
+SMALLEST_SHEET_MM = 50.8
 SIDES = ("top", "bottom", "left", "right")
 # With backing only beside the sheet, the scan starts and ends at the paper,
 # so these sides have no visible edge.
@@ -123,10 +128,7 @@ def straighten_and_crop(
         _position(edges["bottom"], float(height)),
     )
     log.debug("sheet: tilt %s, box %s", tilts, box)
-    left, top, right, bottom = (round(v) for v in box)
-    if right - left < 1 or bottom - top < 1:
-        return image
-    return image.crop((left, top, right, bottom))
+    return image.crop(tuple(round(v) for v in box))
 
 
 def snapped_to_paper(sheet: Image.Image, dpi: int) -> Image.Image:
@@ -200,13 +202,27 @@ def find_edges(
     gray: np.ndarray, dpi: int, backing_beside: bool = False
 ) -> dict[str, Edge | None]:
     """Each side's edge in a smoothed grayscale scan; None where the
-    samples do not agree."""
+    samples do not agree, and for two opposite sides that would leave less
+    than the smallest sheet between them (a side without an edge is the
+    scan's border)."""
     level, threshold = _backing(gray, dpi, backing_beside)
     paper = gray[gray > threshold]
     if not paper.size:
         return dict.fromkeys(SIDES)
     half = (level + float(np.median(paper))) / 2
-    return {side: _edge(gray, side, half, threshold, dpi) for side in SIDES}
+    edges = {side: _edge(gray, side, half, threshold, dpi) for side in SIDES}
+    height, width = gray.shape
+    for near, far, across in (("left", "right", width), ("top", "bottom", height)):
+        apart = _position(edges[far], float(across)) - _position(edges[near], 0.0)
+        if apart < pixels(SMALLEST_SHEET_MM, dpi):
+            log.debug(
+                "sheet: %s and %s edges %.0f px apart, less than any sheet",
+                near,
+                far,
+                apart,
+            )
+            edges[near] = edges[far] = None
+    return edges
 
 
 def _gray(image: Image.Image) -> np.ndarray:

@@ -206,6 +206,21 @@ class SheetTest(unittest.TestCase):
         self.assertLessEqual(abs(result.width - receipt), TOLERANCE_PX)
         self.assertGreaterEqual(result.height, height - past)
 
+    def test_edges_closer_than_any_sheet_are_not_cropped_to(self):
+        # Green card stock on the S1500, darker than its backing: only a
+        # bright stripe on the card reads as paper (2026-12-15).
+        rng = np.random.default_rng(0)
+        width, height, card, stripe = 2550, 1700, 1050, 21
+        gray = np.full((height, width), float(BACKING))
+        left = (width - card) // 2
+        gray[:, left : left + card] = 200
+        gray[:, left + 780 : left + 780 + stripe] = PAPER
+        gray = ndimage.gaussian_filter(gray, SOFT_EDGE_PX)
+        gray += rng.normal(0, NOISE, gray.shape)
+        image = Image.fromarray(np.clip(gray, 0, 255).astype(np.uint8)).convert("RGB")
+        result = sheet.straighten_and_crop(image, DPI, backing_beside=True)
+        self.assertGreaterEqual(result.width, card)
+
     def test_a_sheet_near_a_standard_size_is_snapped_to_it(self):
         # A letter page as the S1500 sends it: from the leading edge to 3.6 mm
         # past the trailing edge, with a shadow line at the paper's end.
