@@ -116,6 +116,26 @@ class PrepareTest(unittest.TestCase):
             prepared.readable_words, 0.5 * sum(len(t.split()) for t in TEXT * 3)
         )
 
+    def test_text_on_a_shaded_box_stays_readable(self):
+        # black print on a gray box, as on a bill's amount due: a global
+        # threshold turns the whole box black
+        page = text_page()
+        box = (250, 1900, 2300, 2500)
+        draw = ImageDraw.Draw(page)
+        draw.rectangle(box, fill=(140, 140, 140))
+        font = ImageFont.load_default(size=48)
+        for i, line in enumerate(TEXT):
+            draw.text((300, 1950 + i * 120), line, fill=(0, 0, 0), font=font)
+        prepared = pages.prepare(page, DPI, OPTIONS, 0)
+        self.assertEqual(prepared.mode, Mode.LINEART)
+        x0, y0, x1, y1 = (n * SCALE for n in box)
+        ink = ~np.asarray(prepared.image)
+        self.assertLess(ink[y0:y1, x0:x1].mean(), 0.3)
+        self.assertGreater(
+            pages.readable_words(ink[y0:y1, x0:x1], prepared.dpi, "eng"),
+            0.8 * sum(len(t.split()) for t in TEXT),
+        )
+
     def test_colorful_page_stays_color(self):
         page = text_page()
         draw = ImageDraw.Draw(page)

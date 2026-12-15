@@ -40,11 +40,14 @@ The scan settings control which steps run.
    - Keep color if ink has CIELAB chroma (for example, a pen stroke or stamp)
      or the page as a whole is colorful (for example, a photo). For mostly
      paper gray or color pages, divide out the paper’s tint and shading.
-   - Otherwise use Otsu’s threshold on the scanned or background-normalized
-     image, whichever Tesseract reads best. Clear marks touching the paper edge
-     within 3 mm of it, such as shadows and dust. Use grayscale if neither
-     yields readable text, as with a photo. Store black and white at twice the
-     color and gray resolution to keep letter edges smooth.
+   - Otherwise judge the page by Otsu’s threshold on the scanned or
+     background-normalized image, whichever Tesseract reads best. Use
+     grayscale if neither yields readable text, as with a photo. Draw black
+     and white with Leptonica’s tile-by-tile background normalization, which
+     turns a shaded box behind text white, then Otsu’s threshold. Clear marks
+     touching the paper edge within 3 mm of it, such as shadows and dust.
+     Store black and white at twice the color and gray resolution to keep
+     letter edges smooth.
 5. **OCRmyPDF** adds searchable text. Black-and-white pages use lossless CCITT G4.
    Gray and color pages use JPEG.
 

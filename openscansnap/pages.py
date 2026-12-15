@@ -14,12 +14,15 @@ Options.mode says. In the automatic mode each page gets what suits it:
   its CIELAB chroma, or when the page as a whole is colorful (Hasler and
   Süsstrunk's metric, for photos); with clean-up, a color or gray page that
   is mostly paper is put on white paper (whitened);
-- black and white otherwise: Otsu's global threshold, on the scan as it is
-  or, with clean-up, with the paper's unevenness (shading, the broad shadow
-  of folds) divided out first, whichever Tesseract reads best; a global
-  threshold leaves the faint lines of creases out, where a local one
-  (Sauvola's) turned them into black lines. With clean-up, marks at the
-  paper edge that fit within the edge band (its shadow, dust) are cleared;
+- black and white otherwise, judged by Otsu's global threshold on the scan
+  as it is or, with clean-up, with the paper's unevenness (shading, the
+  broad shadow of folds) divided out first, whichever Tesseract reads best;
+  a global threshold leaves the faint lines of creases out, where a local
+  one (Sauvola's) turned them into black lines. With clean-up the page is
+  drawn with every region lighter than print (a shaded box) brought to
+  white, tile by tile (Leptonica's background normalization), then Otsu's
+  threshold, and marks at the paper edge that fit within the edge band
+  (its shadow, dust) are cleared;
 - grayscale when no binarization yields readable text, as for a photo.
 
 Pages are stored at the resolution of the chosen Options.quality.
@@ -134,7 +137,8 @@ class Page:
     dpi: int
     mode: Mode
     method: str  # how the page was rendered, for the log
-    readable_words: float  # Tesseract's expected number of correctly read words
+    # Tesseract's expected number of correctly read words, as the page was judged
+    readable_words: float
 
 
 def prepare(
@@ -213,9 +217,20 @@ def prepare(
     if auto and not readable:
         return stored(image, dpi, options, Mode.GRAY, "no readable text", scores[best])
 
-    source, limit = sources[best], limits[best]
-    if print_from is not image:
-        source = binarize[best](np.asarray(print_from.convert("L")))
+    method, way = best, binarize[best]
+    if options.clean_up:
+        # Drawn with shaded regions (a gray box behind text) brought to
+        # white, whatever read best: a global threshold can make the box
+        # solid black, and losing its few words barely changes the count of
+        # words read, where the thinner strokes of this render lower
+        # Tesseract's confidence across the page (tax bill, 2026-12-15).
+        # It never judges: on a picture it outlines every edge between
+        # tones, and Tesseract reads some outlines as words.
+        method, way = "otsu-background", leptonica.background_norm
+    if method == best and print_from is image:
+        source, limit = sources[best], limits[best]
+    else:
+        source = way(np.asarray(print_from.convert("L")))
         limit = threshold_otsu(source)
     factor = options.lineart_dpi / dpi
     ink = upscale(source, factor) <= limit
@@ -225,7 +240,7 @@ def prepare(
         Image.fromarray(~ink).convert("1"),
         options.lineart_dpi,
         Mode.LINEART,
-        best,
+        method,
         scores[best],
     )
 
