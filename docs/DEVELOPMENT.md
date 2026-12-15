@@ -35,8 +35,10 @@ The scan settings control which steps run.
      marks that read better mirrored in Tesseract or cover less than a fifth
      of the side when unreadable. Keep any side with colored ink.
    - In Automatic language mode, use Tesseract for script and py3langid for
-     language. Apply Tesseract’s proposed orientation only if the text reads
-     better after turning.
+     language. A page that reads better in English than in the languages of
+     the script Tesseract names, each read as scanned and turned as Tesseract
+     proposes, is taken for Latin. Apply Tesseract’s proposed orientation only
+     if the text reads better after turning.
    - Keep color if ink has CIELAB chroma (for example, a pen stroke or stamp)
      or the page as a whole is colorful (for example, a photo). For mostly
      paper gray or color pages, divide out the paper’s tint and shading.

@@ -26,25 +26,77 @@ def report(script: str) -> str:
 
 
 class DetectTest(unittest.TestCase):
-    def detect(self, osd, text="", installed=INSTALLED):
-        """detect on a side whose orientation and script report is osd, and
-        that reads as text; and the mock of reading it."""
+    def detect(self, osd, text="", installed=INSTALLED, words=None):
+        """detect on a side whose orientation and script report is osd, that
+        reads as text, and of which Tesseract reads words[language] words
+        (none if not given); and the mock of reading it."""
         side = SimpleNamespace(image=None, ink=PAGE, dpi=300, report=osd)
-        with mock.patch.object(pages, "read_text", return_value=text) as read:
+        words = words or {}
+        with (
+            mock.patch.object(pages, "read_text", return_value=text) as read,
+            mock.patch.object(
+                pages,
+                "readable_words",
+                side_effect=lambda ink, dpi, language: words.get(language, 0.0),
+            ),
+        ):
             return languages.detect(side, installed), read
 
     def test_a_script_of_one_installed_language_settles_it(self):
-        found, read = self.detect(report("Greek"), installed=INSTALLED | {"ell"})
+        found, read = self.detect(
+            report("Greek"), installed=INSTALLED | {"ell"}, words={"ell": 40}
+        )
         self.assertEqual(found, "ell")
-        read.assert_not_called()  # no reading needed
+        read.assert_not_called()  # nothing to identify
 
     def test_a_script_of_several_is_read_to_tell(self):
         russian = (
             "Все люди рождаются свободными и равными в своем достоинстве и правах."
         )
-        found, read = self.detect(report("Cyrillic"), russian)
+        found, read = self.detect(
+            report("Cyrillic"), russian, words={"rus+ukr": 40, "eng": 5}
+        )
         self.assertEqual(found, "rus")
         self.assertEqual(read.call_args.args[2], "rus+ukr")  # read in its languages
+
+    def test_a_script_that_reads_better_in_english_is_latin(self):
+        # Latin capitals look like Cyrillic and Greek ones: OSD named an
+        # English tax bill Cyrillic (2026-12-15)
+        for script, installed, words in (
+            ("Cyrillic", INSTALLED, {"eng": 445, "rus+ukr": 379}),
+            ("Greek", INSTALLED | {"ell"}, {"eng": 445, "ell": 300}),
+        ):
+            with self.subTest(script=script):
+                found, read = self.detect(report(script), ENGLISH, installed, words)
+                self.assertEqual(found, "eng")
+                self.assertEqual(read.call_args.args[2], "eng")
+
+    def test_english_is_read_either_way_up_against_another_script(self):
+        # OSD named an upright English bank statement Arabic, and proposed
+        # turning it upside down (2026-12-15)
+        side = SimpleNamespace(
+            image=None,
+            ink=np.arange(6).reshape(2, 3) > 2,
+            dpi=300,
+            report=report("Arabic").replace("Rotate: 0", "Rotate: 180"),
+        )
+
+        def words(ink, dpi, language):
+            as_scanned = np.array_equal(ink, side.ink)
+            return {
+                ("eng", True): 900,
+                ("eng", False): 328,
+                ("ara+fas", True): 364,
+                ("ara+fas", False): 366,
+            }[language, as_scanned]
+
+        with (
+            mock.patch.object(pages, "read_text", return_value=ENGLISH) as read,
+            mock.patch.object(pages, "readable_words", side_effect=words),
+        ):
+            found = languages.detect(side, INSTALLED | {"ara", "fas"})
+        self.assertEqual(found, "eng")
+        np.testing.assert_array_equal(read.call_args.args[0], side.ink)
 
     def test_a_side_upside_down_is_read_upright(self):
         side = SimpleNamespace(
