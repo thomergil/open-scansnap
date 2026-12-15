@@ -281,7 +281,7 @@ def assemble(
     choices = choices or {}
     settings, options = options, options.in_effect()  # per side: its own mode's
     saved, results = [], []
-    read_in: dict[str, None] = {}  # the languages of the pages saved, in order
+    told_saved: list[str | None] = []  # the languages told on pages saved
     installed = (
         set(pages.installed_languages()) if options.automatic_language else set()
     )
@@ -329,14 +329,15 @@ def assemble(
                 tilts[index] = tilt
                 both[index] = both[index].turned_level(tilt, pages.edge_band(dpi))
         detections = [pages.Detection(side.deciding, dpi) for side in both]
-        side_languages = [language_of(side, options, installed) for side in detections]
+        told = [language_of(side, options, installed) for side in detections]
+        side_languages = [language or languages.FALLBACK for language in told]
         turns: list[int | None] = [None] * len(both)
         if options.upright and len(both) == SIDES_PER_SHEET:
             turns = sheet_turns(detections, side_languages)
         elif options.upright:  # one side: turned here, from its own detection
             turns = [pages.orientation(detections[0], side_languages[0]) or 0]
-        for number, side, turn, language, tilt in zip(
-            numbers, both, turns, side_languages, tilts
+        for number, side, turn, language, tilt, language_told in zip(
+            numbers, both, turns, side_languages, tilts, told
         ):
             choice = choices.get(number)
             if choice == LEAVE_OUT:
@@ -349,14 +350,25 @@ def assemble(
             results.append(result)
             if result.page is not None:
                 saved.append(result.page)
-                read_in.update(dict.fromkeys(language.split(LANGUAGE_SEPARATOR)))
+                told_saved.append(language_told)
         log.info(
             "sheet %d of %d: %.1f s",
             first // SIDES_PER_SHEET + 1,
             sheets,
             time.monotonic() - started,
         )
-    return Assembled(saved, LANGUAGE_SEPARATOR.join(read_in), results)
+    return Assembled(saved, pdf_languages(told_saved), results)
+
+
+def pdf_languages(told: list[str | None]) -> str:
+    """The languages a PDF is read in: every language told on its pages, in
+    the order they came, each once. A page whose language could not be told
+    (None) adds none; FALLBACK when no page told one."""
+    found: dict[str, None] = {}
+    for language in told:
+        if language is not None:
+            found.update(dict.fromkeys(language.split(LANGUAGE_SEPARATOR)))
+    return LANGUAGE_SEPARATOR.join(found) or languages.FALLBACK
 
 
 def side_options(settings: Options, choice: Choice | None) -> Options:
@@ -388,13 +400,16 @@ def resolution(side: Path) -> int:
         return round(image.info["dpi"][0])
 
 
-def language_of(side: pages.Detection, options: Options, installed: set[str]) -> str:
+def language_of(
+    side: pages.Detection, options: Options, installed: set[str]
+) -> str | None:
     """The Tesseract language(s) a side is read in: detected among installed
-    when Automatic (languages.py), else the chosen ones."""
+    when Automatic (languages.py), else the chosen ones; None when Automatic
+    cannot tell."""
     if not options.automatic_language:
         return options.language
     if not pages.has_ink(side.image, side.dpi):  # blank: nothing to tell from
-        return languages.FALLBACK
+        return None
     found = languages.detect(side, installed)
     log.debug("detected language %s", found)
     return found

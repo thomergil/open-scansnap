@@ -69,7 +69,35 @@ class DetectTest(unittest.TestCase):
     def test_too_little_to_tell(self):
         for osd in (None, report("Latin")):
             with self.subTest(osd=osd):
-                self.assertEqual(self.detect(osd, "Aan")[0], languages.FALLBACK)
+                self.assertIsNone(self.detect(osd, "Aan")[0])
+
+    def test_low_confidence_tells_nothing(self):
+        # OCR noise from a nearly blank page
+        noise = "So CU <> 200 200 . 200 919000 €'S96LBLOL 6L8 s"
+        for osd in (None, report("Latin")):
+            with self.subTest(osd=osd):
+                self.assertIsNone(self.detect(osd, noise)[0])
+
+    def test_another_script_too_little_to_tell_reads_all_its_languages(self):
+        # the script itself is told, so its languages are
+        self.assertEqual(self.detect(report("Cyrillic"), "Ок")[0], "rus+ukr")
+
+    def test_a_language_read_together_is_named_without_its_partner(self):
+        # Indonesian and Malay are read together; either may be installed alone
+        indonesian = (
+            "Semua orang dilahirkan merdeka dan mempunyai martabat dan hak-hak "
+            "yang sama. Mereka dikaruniai akal dan hati nurani."
+        )
+        malay = (
+            "Semua manusia dilahirkan bebas dan samarata dari segi kemuliaan "
+            "dan hak-hak. Mereka mempunyai pemikiran dan perasaan hati."
+        )
+        for text, language in ((indonesian, "ind"), (malay, "msa")):
+            with self.subTest(language=language):
+                found, _ = self.detect(
+                    report("Latin"), text, installed={"eng", language, "osd"}
+                )
+                self.assertEqual(found, language)
 
     def test_text_tells_when_the_script_cannot(self):
         # Tesseract names no script on a page with little text; reading it
@@ -77,8 +105,8 @@ class DetectTest(unittest.TestCase):
         self.assertEqual(self.detect(None, DUTCH)[0], "nld")
 
     def test_a_script_no_installed_language_is_written_in(self):
-        self.assertEqual(self.detect(report("Thai"))[0], languages.FALLBACK)
-        self.assertEqual(self.detect(report("Fraktur"))[0], languages.FALLBACK)
+        self.assertIsNone(self.detect(report("Thai"))[0])
+        self.assertIsNone(self.detect(report("Fraktur"))[0])
 
 
 class BundledTest(unittest.TestCase):
