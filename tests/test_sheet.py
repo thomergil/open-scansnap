@@ -189,6 +189,41 @@ class SheetTest(unittest.TestCase):
         self.assertIsNone(edges["left"])
         self.assertIsNotNone(edges["right"])
 
+    def test_backing_beside_a_narrow_sheet_crops_its_sides(self):
+        # A receipt on a scanner without overscan (S1500). The scan starts on
+        # the paper and ends a few millimeters past it, with backing beside
+        # it. The trailing edge spans too few sample lines to count as an edge.
+        rng = np.random.default_rng(0)
+        width, height, receipt, past = 2550, 4000, 945, 40
+        gray = np.full((height, width), float(BACKING))
+        left = (width - receipt) // 2
+        gray[: height - past, left : left + receipt] = PAPER
+        gray[500:3000:150, left + 100 : left + receipt - 100] = INK
+        gray = ndimage.gaussian_filter(gray, SOFT_EDGE_PX)
+        gray += rng.normal(0, NOISE, gray.shape)
+        image = Image.fromarray(np.clip(gray, 0, 255).astype(np.uint8)).convert("RGB")
+        result = sheet.straighten_and_crop(image, DPI, backing_beside=True)
+        self.assertLessEqual(abs(result.width - receipt), TOLERANCE_PX)
+        self.assertGreaterEqual(result.height, height - past)
+
+    def test_a_sheet_near_a_standard_size_is_snapped_to_it(self):
+        # A letter page as the S1500 sends it: from the leading edge to 3.6 mm
+        # past the trailing edge, with a shadow line at the paper's end.
+        overrun = round(3.6 / 25.4 * DPI)
+        image = Image.new("RGB", (LETTER[0], LETTER[1] + overrun), (PAPER,) * 3)
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((300, 0, 2200, 30), fill=(INK,) * 3)
+        draw.rectangle((0, LETTER[1], LETTER[0], LETTER[1] + 4), fill=(SHADOW,) * 3)
+        snapped = sheet.snapped_to_paper(image, DPI)
+        self.assertEqual(snapped.size, LETTER)
+        self.assertEqual(snapped.getpixel((1000, 10)), (INK,) * 3)
+        gray = np.asarray(snapped.convert("L"))
+        self.assertGreater(gray[-6:].min(), SHADOW)  # Shadow line trimmed.
+
+    def test_a_sheet_of_no_standard_size_is_left_as_it_is(self):
+        receipt = Image.new("RGB", (945, 5500), (PAPER,) * 3)
+        self.assertEqual(sheet.snapped_to_paper(receipt, DPI).size, receipt.size)
+
     def test_scan_without_backing_is_left_whole(self):
         # nothing to tell paper from: keep everything rather than cut
         blank = Image.new("RGB", LETTER, (PAPER,) * 3)

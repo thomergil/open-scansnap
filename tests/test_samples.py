@@ -23,11 +23,12 @@ import pypdfium2
 import tomli_w
 from PIL import Image, ImageDraw, ImageFont
 
-from openscansnap import config, files, job, pages, pdf
+from openscansnap import config, files, job, pages, pdf, sane
 from openscansnap.options import Options
 
 SAMPLES = Path(__file__).resolve().parent.parent / "samples"
 EXPECTED = "expected.toml"
+IX500 = sane.MODELS["ScanSnap iX500"]  # the scanner of every sample
 LEVEL_DEGREES = 0.5
 
 
@@ -117,7 +118,10 @@ class SamplesTest(unittest.TestCase):
             directory = Path(tmp)
             with mock.patch.object(pdf, "save_page", side_effect=save_with_tilt):
                 assembled = job.assemble(
-                    dict(enumerate(scan_sides(sample), 1)), directory, options
+                    dict(enumerate(scan_sides(sample), 1)),
+                    directory,
+                    options,
+                    model=IX500,
                 )
             self.assertEqual(
                 [side_mode(side) for side in assembled.sides],
@@ -172,7 +176,10 @@ def record(sample: Path) -> None:
         )
     with tempfile.TemporaryDirectory() as tmp:
         assembled = job.assemble(
-            dict(enumerate(sides, 1)), Path(tmp), config.default_options()
+            dict(enumerate(sides, 1)),
+            Path(tmp),
+            config.default_options(),
+            model=IX500,
         )
     result = [{"mode": side_mode(side)} for side in assembled.sides]
     for side, previous in zip(result, old):

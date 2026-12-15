@@ -18,6 +18,7 @@ from openscansnap import config, files, job, pages, review, sane
 from openscansnap.options import ScanMode, ShowThrough
 
 DPI = 300
+IX500 = sane.MODELS["ScanSnap iX500"]
 SIZE = (850, 1100)  # pixels: small sides keep the store's writes quick
 
 
@@ -55,7 +56,7 @@ def keep(store: review.Store, tmp: Path, stem="scan_1", sides=2) -> review.Scan:
         else:
             results.append(job.SideResult(number, None, job.BLANK, None))
     assembled = job.Assembled([r.page for r in results if r.page], "eng", results)
-    batch = job.Batch(stem, made / "sides", scanned, None)
+    batch = job.Batch(stem, made / "sides", scanned, None, IX500)
     options = replace(config.default_options(), language="eng")
     pdf = tmp / f"{stem}.pdf"
     pdf.write_bytes(b"the first PDF")

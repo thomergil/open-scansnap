@@ -243,11 +243,17 @@ class Model:
     # scanner-model option); None: it did not say
     name: str | None
     options: tuple[str, ...] = ()  # scanimage options
+    # Whether the scan shows the backing only beside the sheet, not before
+    # and after it: sheet.straighten_and_crop measures the backing in the
+    # side columns, and sheet.snapped_to_paper crops the end, which no edge
+    # marks.
+    backing_beside: bool = False
 
     def __str__(self) -> str:
         known = "" if self.name in MODELS else " (not a known model)"
         options = " ".join(self.options) or "no options of its own"
-        return f"{self.name or 'not named'}{known}: {options}"
+        backing = ", backing beside the sheet" if self.backing_beside else ""
+        return f"{self.name or 'not named'}{known}: {options}{backing}"
 
 
 # What is known of each model, by name. Only what was seen on that model
@@ -258,9 +264,14 @@ MODELS = {
         # S1500M over USB with Homebrew's SANE (2026-12-13): without auto
         # length detection (--ald) it sends its full 876 mm for every
         # sheet; with it, the image ends at the paper's lower edge
-        # (scanimage buffers images of unknown length)
-        Model("ScanSnap S1500", ("--ald=yes",)),
-        # over Wi-Fi with this project's SANE
+        # (scanimage buffers images of unknown length). It has no overscan:
+        # with length detection its scan starts at the paper's leading edge
+        # and ends a few mm past the trailing one. The backend's own crop
+        # (--swcrop) is no substitute: on a letter page it cut 4.7 mm off
+        # the front's top and 25 mm off the back's bottom.
+        Model("ScanSnap S1500", ("--ald=yes",), backing_beside=True),
+        # over Wi-Fi with this project's SANE: its scan shows the backing
+        # before and after the sheet
         Model("ScanSnap iX500"),
     )
 }
@@ -270,11 +281,12 @@ def model_named(name: str | None, has_auto_length: bool) -> Model:
     """How to scan with the model called name (None: the scanner did not
     say). A model not in MODELS scans like the S1500, the one known to need
     more than SCAN_OPTIONS: with auto length detection when the backend has
-    it for the scanner (has_auto_length: its "ald" option)."""
+    it for the scanner (has_auto_length: its "ald" option), cropped as if
+    without overscan."""
     known = MODELS.get(name)
     if known is not None:
         return known
-    return Model(name, ("--ald=yes",) if has_auto_length else ())
+    return Model(name, ("--ald=yes",) if has_auto_length else (), backing_beside=True)
 
 
 @dataclass(frozen=True)

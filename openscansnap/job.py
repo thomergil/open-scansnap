@@ -126,6 +126,7 @@ class Batch:
     sides_dir: Path
     sides: list[Path]
     stopped: sane.ScanStopped | None  # scanning failed after these sides
+    model: sane.Model  # the scanner's
 
 
 def run(
@@ -171,7 +172,7 @@ def scan(options: Options, target: sane.Target, keep_raw: Path | None = None) ->
             for side in sides:
                 shutil.copy2(side, raw / side.name)
             log.info("raw sides kept in %s", raw)
-    return Batch(stem, sides_dir, sides, stopped)
+    return Batch(stem, sides_dir, sides, stopped, target.model)
 
 
 # Told, as each sheet is begun, its number (from 1) and the batch's sheets
@@ -206,7 +207,11 @@ def _finish(
     try:
         with tempfile.TemporaryDirectory() as pages_dir:
             assembled = assemble(
-                dict(enumerate(batch.sides, 1)), Path(pages_dir), options, progress
+                dict(enumerate(batch.sides, 1)),
+                Path(pages_dir),
+                options,
+                progress,
+                model=batch.model,
             )
             if assembled.pages:
                 out_dir.mkdir(parents=True, exist_ok=True)
@@ -272,6 +277,8 @@ def assemble(
     options: Options,
     progress: Progress | None = None,
     choices: Mapping[int, Choice] | None = None,
+    *,
+    model: sane.Model,
 ) -> Assembled:
     """Prepare each side into pages_dir, dropping the blank ones. sides maps
     each side's number in the scan to its image; they come front, back,
@@ -280,7 +287,8 @@ def assemble(
     options ask. Each page goes to pages_dir as soon as it is ready, so a
     long batch does not pile up in memory. choices maps a side's number to
     its own choice: stored in that ScanMode (and kept though blank), or
-    LEAVE_OUT."""
+    LEAVE_OUT. model is the scanner's, which decides how the sheet is
+    found."""
     choices = choices or {}
     settings, options = options, options.in_effect()  # per side: its own mode's
     saved, results = [], []
@@ -302,7 +310,9 @@ def assemble(
             with logs.for_side(number), Image.open(side) as image:
                 image = image.convert("RGB")
                 if options.straighten:
-                    image = sheet.straighten_and_crop(image, dpi)
+                    image = sheet.straighten_and_crop(image, dpi, model.backing_beside)
+                    if model.backing_beside:  # no backing after the sheet to crop by
+                        image = sheet.snapped_to_paper(image, dpi)
                 images.append(image)
         # each side cleaned of the other's show-through, when the scan may
         # remove it on some page: both sides as the paper has them
