@@ -1,12 +1,9 @@
 # Open ScanSnap: development
 
-How the app works, how to build it, and how to run it from the command
-line. For using the app, see the [README](../README.md).
-
-Scan from a Fujitsu ScanSnap iX500, over Wi-Fi or USB, into an upright,
-searchable PDF without ScanSnap Home: from a menu bar app (see The app below) or from
-the command line. After Install and Set up below, run from the repository
-root:
+Scan from a Fujitsu ScanSnap iX500 over Wi-Fi or USB into an upright,
+searchable PDF without ScanSnap Home. For the menu bar app, see the
+[README](../README.md). After [installing](#install-macos) and [setting up](#set-up),
+run from the repository root.
 
 ```sh
 uv run open-scansnap scan     # writes ~/Downloads/scan_<date>_<time>.pdf
@@ -14,57 +11,44 @@ uv run open-scansnap scan     # writes ~/Downloads/scan_<date>_<time>.pdf
 
 ## How it works
 
-Each step below runs as far as the scan's settings ask (see Settings).
+The scan settings control which steps run.
 
-1. **SANE** drives the scanner. The `fujitsu` backend already supports the
-   iX500 over USB; `sane-backends/` (branch `vens`) adds its Wi-Fi
-   connection. SANE scans both sides of every sheet in color.
-2. **`openscansnap.sheet`** finds the sheet in each side: its four edges,
-   estimated every 0.7 mm along each edge and fitted with straight lines
-   (the Theil-Sen estimator), give its tilt and its outline; the side is straightened and
-   cropped to them, whichever way the sheet went in. An edge whose estimates
-   scatter more than 6 mm from its line (`sheet.EDGE_SCATTER_MM`) is ignored.
-3. **`openscansnap.showthrough`** paints out the other side's print where it
-   shows or bleeds through the paper: the scanner reads both sides, so the
-   other side is known (mirrored and aligned to this one). Then each side is
-   turned until its text is level (Leptonica's `pixFindSkew`, through ctypes,
-   measures the text's tilt on the cleaned side) and cut to the largest
-   upright rectangle inside it, at most 3 mm a side; a side without text
-   keeps the edges' turn. `openscansnap.pages` judges how the page is stored
-   on the cleaned side (`job.SheetSide`); by default a black and white page
-   takes its ink from the side as scanned, whose threshold drops faint
-   show-through itself. Photo mode skips both show-through removal and text
-   leveling.
-4. **`openscansnap.pages`** decides, page by page, from measurements of
-   that page:
-   - drop the side if it is blank: nothing on it is clearly darker than the
-     paper, or it has only faint marks that either Tesseract reads better
-     mirrored (show-through from the other side) or, when they do not read
-     as text, cover less than a fifth of the side;
-   - tell its language, when the text language is Automatic (Tesseract
-     names the script, py3langid the language);
-   - turn it upright (Tesseract's orientation detection, kept only if the
-     page then reads better);
-   - keep color if any ink on it is colored (a pen stroke, a stamp: its
-     CIELAB chroma) or the page as a whole is colorful (a photo); a side
-     with colored ink is never left out as blank. A color or gray page that
-     is mostly paper is put on white paper (its tint and shading divided
-     out);
-   - otherwise make it black and white with Otsu's threshold, on the page
-     as scanned or with the paper's own shading (folds, uneven light)
-     divided out first, whichever Tesseract reads best, and clear marks that touch
-     the paper edge and lie within 3 mm of it (the edge's shadow, dust);
-     if neither yields readable text, as for a photo, keep it
-     grayscale. Black and white is stored at twice the resolution of color
-     and gray, so letter edges stay smooth.
-5. **OCRmyPDF** adds the text layer. Black-and-white pages are stored
-   lossless, as CCITT G4. Color and grayscale pages are stored as JPEG.
+1. **SANE** scans both sides of each sheet in color. The `fujitsu` backend
+   supports the iX500 over USB. The `vens` branch of `sane-backends/` adds Wi-Fi.
+2. **`openscansnap.sheet`** samples the four edges every 0.7 mm and fits lines
+   with Theil–Sen. It uses the tilt and outline to straighten and crop either
+   feed orientation. It ignores edges with scatter over 6 mm
+   (`sheet.EDGE_SCATTER_MM`).
+3. **`openscansnap.showthrough`** removes show-through by mirroring and aligning
+   the other side. Leptonica’s `pixFindSkew` through ctypes measures text skew on
+   the cleaned side. After leveling by text, crop to the largest upright
+   rectangle inside the image, up to 3 mm per side. A side without text keeps
+   the edge-based rotation. `openscansnap.pages` makes storage decisions from
+   the cleaned `job.SheetSide`. By default, black-and-white conversion takes ink
+   from the raw side and thresholds out faint show-through. Photo mode skips
+   show-through removal and text leveling.
+4. **`openscansnap.pages`** decides per side:
+   - Drop a side with no marks clearly darker than paper, or with only faint
+     marks that read better mirrored in Tesseract or cover less than a fifth
+     of the side when unreadable. Keep any side with colored ink.
+   - In Automatic language mode, use Tesseract for script and py3langid for
+     language. Apply Tesseract’s proposed orientation only if the text reads
+     better after turning.
+   - Keep color if ink has CIELAB chroma (for example, a pen stroke or stamp)
+     or the page as a whole is colorful (for example, a photo). For mostly
+     paper gray or color pages, divide out the paper’s tint and shading.
+   - Otherwise use Otsu’s threshold on the scanned or background-normalized
+     image, whichever Tesseract reads best. Clear marks touching the paper edge
+     within 3 mm of it, such as shadows and dust. Use grayscale if neither
+     yields readable text, as with a photo. Store black and white at twice the
+     color and gray resolution to keep letter edges smooth.
+5. **OCRmyPDF** adds searchable text. Black-and-white pages use lossless CCITT G4.
+   Gray and color pages use JPEG.
 
-If scanning fails partway through a batch, the PDF holds the sides scanned
-before the failure, and the message says so. If the PDF cannot be written,
-the scanned sides are
-kept, and the message says where: in a folder next to where the PDF would
-have gone, or, if that folder cannot be written, in a temporary folder.
+If scanning fails mid-batch, the PDF contains completed sides and the app
+reports the interruption. If the PDF cannot be written, the app reports where
+it kept the sides. Look beside the intended PDF or, if the destination failed,
+in the temporary folder.
 
 ## Install (macOS)
 
@@ -73,11 +57,9 @@ brew install autoconf automake autoconf-archive libtool pkgconf libusb \
     jpeg-turbo tesseract poppler python@3.13
 ```
 
-Build SANE into `sane-prefix/`. The Wi-Fi support is on the `vens` branch
-of `sane-backends/`, which is not published yet, and `.gitignore` excludes
-`sane-backends/`. A fresh clone of this repository therefore has no
-`sane-backends/`; only a checkout that already holds it can build Wi-Fi
-scanning:
+Build SANE into `sane-prefix/`. Building Wi-Fi support requires a checkout
+that already has the unpublished `sane-backends/` branch `vens`. `.gitignore`
+excludes that directory, so a fresh clone omits it.
 
 ```sh
 cd sane-backends
@@ -91,150 +73,130 @@ make && make install
 cd ..
 ```
 
-Check that `./configure` printed `checking for jpeg_start_decompress in
--ljpeg... yes`. Wi-Fi scanning needs SANE built with libjpeg-turbo (or
-libjpeg 8 or later); without it, the backend does not list the scanner.
+Look for `checking for jpeg_start_decompress in -ljpeg... yes` in configure
+output. The backend lists the Wi-Fi scanner only with libjpeg-turbo or
+libjpeg 8 or later.
 
-Run the checkout with [uv](https://docs.astral.sh/uv/) (`brew install
-uv`): `uv run` installs Python 3.13 and the dependencies listed in
-`pyproject.toml`, at the versions locked in `uv.lock`, into `.venv`, then
-runs the command. `uv run open-scansnap` is the command line,
-`uv run open-scansnap-app` the menu bar app.
+Install uv with `brew install uv`. `uv run` uses Python 3.13, downloading it
+if needed, and installs the `pyproject.toml` dependencies into `.venv` at the
+versions in `uv.lock`.
+`uv run open-scansnap` starts the CLI. `uv run open-scansnap-app` starts the
+menu bar app. [uv](https://docs.astral.sh/uv/)
 
-Or install the Python dependencies with pip, pinned by hash, and in the
-commands below replace `uv run open-scansnap` with
-`.venv/bin/python -m openscansnap`, and `uv run python` with
-`.venv/bin/python`:
+For a hash-pinned pip install, use the commands below. In later commands,
+replace `uv run open-scansnap` with `.venv/bin/python -m openscansnap` and
+`uv run python` with `.venv/bin/python`.
 
 ```sh
 python3.13 -m venv .venv
 .venv/bin/pip install --require-hashes --only-binary :all: -r requirements.txt
 ```
 
-The built app takes its dependencies from `requirements.txt` (compiled
-from `requirements.in` with `pip-compile`), not from `uv.lock`. A new
-dependency goes in both `requirements.in` and `pyproject.toml`.
+The app build uses `requirements.txt`, generated from `requirements.in` by
+`pip-compile`. Add new dependencies to `requirements.in` and `pyproject.toml`.
 
 ## Set up
 
-The scanner must be on your Wi-Fi network and allow this Mac: over Wi-Fi it
-accepts only the computers it allows, known by their HostIDs. ScanSnap Home
-does both when it sets up the scanner's Wi-Fi; so does the app's Set up
-Wi-Fi… with the scanner on USB.
+Wi-Fi scanning requires the scanner on your network and this Mac’s HostID
+on its allowed list. ScanSnap Home and Open ScanSnap’s **Set up Wi-Fi…**
+configure both over USB.
 
-The app then needs nothing more. It searches the network for the scanner
-as ScanSnap Home does, uses this Mac's HostID as ScanSnap Home computes it,
-and finds the scanner again when its IP address changes. If you changed
-the scanner's password (by default the last 4 characters of its serial
-number), the menu offers Scanner password… when the scanner refuses.
-
-From the command line, run:
+The app searches like ScanSnap Home, computes the same HostID, and follows IP
+changes. If the scanner refuses a changed password, the menu offers **Scanner
+password…**. The default is the serial’s last four characters.
 
 ```sh
 uv run open-scansnap setup
 ```
 
-`--host` (the scanner's IP address), `--hostid` (in decimal, or in
-hexadecimal after `0x`) and `--password` (to be asked for it) set what the
-search cannot find. The configuration, readable only by you, is in
-`~/.config/open-scansnap/sane.d/`.
+For values search cannot find, use `--host` for IP, `--hostid` for decimal
+or `0x`-prefixed hexadecimal, and `--password` for an interactive prompt.
+Only your account can read `~/.config/open-scansnap/sane.d/`.
 
-The scanner's protocol has no encryption and nothing proves which device
-is the scanner: the password, in a reversible encoding, and the HostID cross
-your network in the clear, and the app, like ScanSnap Home, uses whatever
-answers its search as the scanner. Use the scanner only on a network you
-trust.
+The protocol sends the password in reversible encoding and the HostID in
+cleartext. Open ScanSnap and ScanSnap Home accept replies without authenticating
+the scanner. Scan on trusted networks only.
 
 ## Scan
 
-Quit ScanSnap Home, including its menu bar item, or the scanner reports
-itself busy. Put the sheets in the feeder and run:
+Quit ScanSnap Home, including its menu bar item, to release the scanner.
+Load the feeder and run the scan.
 
 ```sh
 uv run open-scansnap -v scan
 ```
 
-`-v` says what happened to each side. `--out-dir` chooses another folder;
-`--mode`, `--quality` and `--language` override those settings for this
-scan.
+`-v` reports each side’s result. `--out-dir` chooses the output folder.
+`--mode`, `--quality`, and `--language` override settings for this scan.
 
 ## The app
 
-`scripts/build-macos.sh` builds the app and `dist/OpenScanSnap-<version>.dmg`,
-signed with the login Keychain's Developer ID (else ad-hoc). A release build
-also notarizes and staples the image, and refuses to finish without both:
+`scripts/build-macos.sh` builds the app and `dist/OpenScanSnap-<version>.dmg`.
+It signs with the login Keychain’s Developer ID if available, or ad-hoc.
+A release build requires notarization and stapling.
 
 ```sh
 RELEASE=1 NOTARY_KEY_PATH=AuthKey.p8 NOTARY_KEY_ID=… NOTARY_ISSUER_ID=… \
   scripts/build-macos.sh
 ```
 
-The notary key is an App Store Connect API key of the Developer ID's team;
-keep it outside the repository, in a private (0600) file, and delete any
-temporary copy after the build. The update feed is signed with the Sparkle
-key in the login Keychain (account `open-scansnap`).
+Use an App Store Connect API key from the Developer ID’s team. Keep it
+outside the repo with mode `0600` and delete temporary copies after building.
+Sign the update feed with the login Keychain’s Sparkle key (account `open-scansnap`).
 
-The app lives in the menu bar: its S shows a Wi-Fi mark while the
-scanner is on. Press the scanner's Scan button, or choose Scan in the menu,
-and the PDF is made in the background while the next sheets are scanned.
+Press the scanner’s Scan button or use **Scan** in the menu. PDF creation
+runs in the background while the next sheets scan.
 
-Once the PDF is made, the review window shows every scanned side and how it
-is stored, the blank ones left out included; Store as changes the selected
-sides, and Update PDF makes the PDF again in its place. The app keeps the
-latest scan for that, losslessly, in
-`~/Library/Application Support/open-scansnap/review`, and removes it when
-the next scan is kept; one whose PDF was deleted goes at the next scan or
-the next start (`openscansnap/review.py`).
+The review window opens after PDF creation when enabled. It lists all sides,
+including dropped blanks, and their storage modes. **Store as** applies to
+selected sides. **Update PDF** rebuilds the PDF in place. The app keeps the
+latest scan losslessly in `~/Library/Application Support/open-scansnap/review`
+until it keeps the next scan. If you delete its PDF, the app removes the scan
+on the next scan or app launch (`openscansnap/review.py`).
 
 ## USB and Wi-Fi
 
-The app uses the scanner over its USB cable when it is plugged in, else
-over Wi-Fi; the menu bar S shows a plug or the Wi-Fi mark.
+USB takes priority when connected. The menu bar S shows a plug for USB or a
+Wi-Fi mark for an active Wi-Fi scanner.
 
-While the scanner is on USB, with its Wi-Fi switch on, the menu shows the
-Wi-Fi network it is set up for, and Set up Wi-Fi… lists the networks the
-scanner sees (2.4 GHz only): choose one, type its password, and the scanner
-joins it. That also lets this Mac scan over Wi-Fi; the scanner lets only
-the computers on its list do that (phones use the scanner's password
-instead). Pressing the WPS button on the scanner and on the router joins a
-network without any app.
+With USB connected and the scanner’s Wi-Fi switch on, the menu shows the
+configured network. **Set up Wi-Fi…** lists visible 2.4 GHz networks.
+Select one and enter its password to join it and allow this Mac to scan.
+Only allowed computers can scan over Wi-Fi. Phones use the scanner’s
+password. You can also join using the WPS buttons on scanner and router.
 
-The menu shows the scanner's model and firmware; choosing it opens PFU's
-ScanSnap downloads, and a ⚠ marks firmware older than the newest release.
-Firmware updates are left to ScanSnap Home.
+The model and firmware menu item opens PFU’s ScanSnap downloads. ⚠ indicates
+newer firmware. Use ScanSnap Home to update it.
 
 ## Settings
 
-The app's menu sets them; they are saved in
-`~/.config/open-scansnap/config.toml`, which `openscansnap/defaults.toml`
-documents.
+The menu writes `~/.config/open-scansnap/config.toml`. Defaults are in
+`openscansnap/defaults.toml`.
 
-- **Scan mode**: Automatic (black and white, gray or color, whichever suits
-  each page), Black and white document, Gray document, Color document,
-  Photo (color, without blank-page removal, show-through removal or
-  clean-up), or As scanned (the scanner's image, uncropped and unturned).
-- **Quality**: Draft, Standard or High: color and gray pages at 150, 200 or
-  300 dpi, black and white at twice that.
-- **Processing**: Straighten and crop to the sheet, Turn pages upright,
-  Remove blank pages, Clean up creases and shadows, Make searchable, each on
-  by default; Show-through: remove on gray and color pages (the default), on
-  every page, or keep; and the Text language, Automatic by default.
-- Open this window after each scan: a checkbox in the review window itself,
-  on by default.
-- The scans folder, Show window when paper is loaded, and Debug mode, which
-  keeps every scan's sides as the scanner sent them, in
-  `~/Library/Logs/open-scansnap/raw`.
+- **Scan mode** — Automatic chooses black and white, gray, or color per page.
+  Fixed modes are Black and white document, Gray document, and Color document.
+  Photo keeps color and skips blank-page removal, show-through removal, and
+  cleanup. As scanned keeps the original image uncropped and unturned.
+- **Quality** — Draft, Standard, and High store gray/color at 150, 200, and
+  300 dpi, respectively. Black and white uses twice those resolutions.
+- **Processing** — Straighten and crop to the sheet, Turn pages upright,
+  Remove blank pages, Clean up creases and shadows, and Make searchable are
+  on by default. Show-through removal defaults to gray and color pages.
+  You can apply it to all pages or keep show-through. Text language defaults
+  to Automatic.
+- **Open this window after each scan** — Review window checkbox, on by default.
+- The menu also sets the scans folder, **Show window when paper is loaded**,
+  and **Debug mode**. Debug keeps raw sides in `~/Library/Logs/open-scansnap/raw`.
 
-The app comes with Tesseract's data for the languages of most scanned
-documents (`packaging/macos/languages.txt`, and English). From the checkout,
-each text language needs its Tesseract data (`brew install
-tesseract-lang`); missing data is reported before any paper moves.
+The app bundles Tesseract data for common document languages, including
+English. See `packaging/macos/languages.txt` for the other languages. For a
+checkout, install data for each language with `brew install tesseract-lang`.
+The app reports missing data before scanning moves any paper.
 
 ## Limits
 
-- Tested with an iX500 only. Over Wi-Fi it sends 300 dpi color JPEG, so
-  that is the scan resolution. A side must fit in one 16 MB transfer.
-- ScanSnap Home must not be running while you scan.
+Only the iX500 has been tested. It sends 300 dpi color JPEG over Wi-Fi, so
+scans use that resolution. Each side must fit in one 16 MB transfer.
 
 ## Tests
 
@@ -242,21 +204,18 @@ tesseract-lang`); missing data is reported before any paper moves.
 uv run python -m unittest discover -s tests
 ```
 
-`tests/fake_ix500.py` emulates the scanner's Wi-Fi firmware on localhost, so
-the SANE backend is tested without hardware. Tests skip, and say why, when
-what they need is missing: the Wi-Fi tests need SANE built into
-`sane-prefix/`; the page and PDF tests need Tesseract and `pdftotext`
-(poppler).
+`tests/fake_ix500.py` emulates Wi-Fi firmware on localhost for SANE tests
+without hardware. Tests report missing prerequisites and skip. Wi-Fi tests
+need SANE built into `sane-prefix/`. Page and PDF tests need Tesseract and
+`pdftotext` (poppler).
 
 ## Credits
 
-See the [README's Credits](../README.md#credits): who worked out the Wi-Fi
-protocol, and all the software the app is built on.
+See the protocol and software credits in the [README](../README.md#credits).
 
 ## License
 
-open-scansnap is MIT-licensed, see [LICENSE](../LICENSE). It uses other
-programs under their own licenses: notably SANE (GPL-2.0 or later, with the
-SANE exception that lets programs under any license use it), libusb and
-img2pdf (LGPL), and OCRmyPDF and pikepdf (MPL-2.0). The Wi-Fi support in
-`sane-backends/` changes SANE's GPL code and is GPL with it.
+Open ScanSnap uses the MIT license. Other components keep their licenses.
+SANE is GPL-2.0-or-later with an exception allowing callers under any license.
+The Wi-Fi changes in `sane-backends/` are GPL. libusb and img2pdf are LGPL.
+OCRmyPDF and pikepdf are MPL-2.0. [LICENSE](../LICENSE)

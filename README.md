@@ -2,57 +2,45 @@
 
 # Open ScanSnap
 
-Scan from a ScanSnap scanner on your Mac, over Wi-Fi or USB, without
-ScanSnap Home.
+Scan from a ScanSnap on your Mac over Wi-Fi or USB without ScanSnap Home.
 
 <a href="https://www.buymeacoffee.com/thomer"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy me a coffee" width="170"></a>
 
-<p><img src="docs/images/menu-bar.png" width="804" alt="Open ScanSnap's menu, open from its icon in the menu bar, with its Processing options and the Show-through choices"></p>
+<p><img src="docs/images/menu-bar.png" width="804" alt="Open ScanSnap menu bar icon and menu, showing Processing and Show-through options"></p>
 
 ## Features
 
-- One searchable PDF per batch, made in the background while the next
-  sheets scan.
-- Straightened by the text on the page, cropped and turned upright; blank
-  sides left out; text pages in black and white, color kept where there is
-  color.
-- The other side's print showing through the paper removed from gray and
-  color pages (black and white pages drop it themselves), and fold shadows
-  removed.
-- Each page's language recognized, in 36 bundled languages.
-- After a scan, any page can be stored another way (black and white, gray,
-  color, photo, or left out) and the PDF updated in place.
-- Wi-Fi or USB; sets up the scanner's Wi-Fi over USB.
+- Create one searchable PDF per batch in the background while the next sheets scan.
+- Crop and turn pages upright, deskew by text, drop blank sides, and keep color where present. Store text pages in black and white.
+- By default, remove show-through from gray and color pages and clean up
+  fold shadows. Black-and-white conversion drops faint show-through.
+- Detect each page’s language among 36 bundled languages.
+- After scanning, store any page in black and white, gray, color, or photo mode, or leave it out. Update the PDF in place.
+- Scan over Wi-Fi or USB. Set up the scanner’s Wi-Fi over USB.
 
 ## Install
 
-Only one app can use the scanner at a time, and ScanSnap Home holds on to it
-whenever it runs. Try Open ScanSnap first; remove ScanSnap Home once you're
-happy:
+Requires Apple silicon and macOS 13 or later. Only one app can use the scanner at a time. ScanSnap Home holds it while running.
 
-1. **Quit ScanSnap Home**, the window *and* its icon in the menu bar
-   (click it, then Quit). It starts again at login: after a restart, quit it
-   again until you've removed it.
-2. **Install Open ScanSnap**: download the
-   [latest release](https://github.com/thomergil/open-scansnap/releases/latest),
-   or:
+1. **Quit ScanSnap Home** from its menu bar icon and close its window. It
+   starts again at login, so quit it again after restarting until you uninstall it.
+2. **Install Open ScanSnap** from the
+   [latest release](https://github.com/thomergil/open-scansnap/releases/latest)
+   or with Homebrew. Homebrew asks before loading a cask from a tap.
 
    ```sh
    brew tap thomergil/tap
-   brew trust --cask thomergil/tap/open-scansnap   # Homebrew asks before loading a cask from a tap
+   brew trust --cask thomergil/tap/open-scansnap
    brew install --cask thomergil/tap/open-scansnap
    ```
 
-   A scanner already on your Wi-Fi network is found by itself; a new one can
-   be put on it from **Set up Wi-Fi…** while plugged in over USB.
+   The app finds a scanner already on your Wi-Fi network. To connect a new
+   one, plug it in by USB and choose **Set up Wi-Fi…**.
 3. **Scan** a few batches and check the results.
-4. **Remove ScanSnap Home** once you're happy, so it no longer starts at
-   login and takes the scanner: drag it from Applications to the Trash, then
-   run the uninstaller it leaves behind, **Applications ▸ ScanSnap Online
-   Update ▸ Sub ▸ AOUUninstaller**. For a firmware update later, download it
-   again from PFU.
-
-Needs Apple silicon and macOS 13 or later.
+4. **Uninstall ScanSnap Home** once you’re satisfied, so it stops opening at
+   login and reserving the scanner. Move it from Applications to the Trash,
+   then run **Applications ▸ ScanSnap Online Update ▸ Sub ▸ AOUUninstaller**.
+   Download it again from PFU for firmware updates.
 
 ## Supported scanners
 
@@ -65,89 +53,65 @@ Needs Apple silicon and macOS 13 or later.
 | ScanSnap iX100 | ❓ | ❓ |
 | ScanSnap S1500 | no Wi-Fi | ❓ |
 
-Over USB, Open ScanSnap scans through SANE, whose fujitsu backend supports
-all of these, so they are likely to work. Over Wi-Fi, only the iX500's
-protocol is known.
+SANE’s fujitsu backend supports all listed models over USB, so they are likely to work. The Wi-Fi protocol is known only for the iX500.
 
-**Tried one of the ❓ scanners, or another ScanSnap?** Please
-[tell me how it went](https://github.com/thomergil/open-scansnap/issues/new?title=Scanner%20report:%20)
-(the model, Wi-Fi or USB, and what happened), so this list can say.
+For any unconfirmed model or another ScanSnap, report the model, connection type, and result. [Report a scanner](https://github.com/thomergil/open-scansnap/issues/new?title=Scanner%20report:%20)
 
 ## FAQ
 
-**The menu says the scanner is in use by another app.**
-ScanSnap Home is running: quit it, including its icon in the menu bar.
+**Another app is using the scanner.** Quit ScanSnap Home from its menu bar icon.
 
-**A page came out wrong, or one I need was left out.**
-**Review last scan…**, pick **Store as** for the page, **Update PDF**. The
-review window can open after every scan (**Show review after each scan**).
+**A page looks wrong or is missing.** Choose **Review last scan…**, set **Store as** for the page, then choose **Update PDF**. To open review automatically, enable **Show review after each scan**.
 
-**Where is the last scan kept?**
-In `~/Library/Application Support/open-scansnap/review`, readable only by
-you, as the scanner sent it (about 7 MB per side), until the next scan.
+**Where does the app keep the last scan?** `~/Library/Application Support/open-scansnap/review` holds the original sides, about 7 MB each, until the next scan. Only your account can read it.
 
-**Characters or words are missing.**
-Choose **Processing ▸ Show-through ▸ Keep** and
-[report it](https://github.com/thomergil/open-scansnap/issues/new), with the
-scan if you can share it. By default, show-through is removed only from
-pages stored in gray or color: black and white pages drop faint
-show-through by themselves.
+**Characters or words are missing.** Choose **Processing ▸ Show-through ▸ Keep**. Include the scan in your report if you can share it. [Report a problem](https://github.com/thomergil/open-scansnap/issues/new)
 
-**The scanner is not found.**
-The iX500 turns on when its paper chute opens. Open ScanSnap also needs
-**System Settings ▸ Privacy & Security ▸ Local Network**.
+**The app cannot find the scanner.** Open the iX500’s paper chute to turn it on. Allow Open ScanSnap in **System Settings ▸ Privacy & Security ▸ Local Network**.
 
-**Firmware updates?**
-Not from Open ScanSnap: a failed update can leave the scanner unusable. The
-menu shows ⚠ when newer firmware exists; update with ScanSnap Home.
+**How do I update firmware?** Use ScanSnap Home. A failed update can leave the scanner unusable. Open ScanSnap shows ⚠ in the menu when newer firmware exists.
 
 ## For developers
 
-How it works, how to build it and run it from the command line:
-[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+Architecture, build instructions, and CLI usage. [Development guide](docs/DEVELOPMENT.md)
 
 ## License
 
-Open ScanSnap is MIT-licensed; see [LICENSE](LICENSE). The software it is
-built on keeps its own licenses; their full texts are inside the app, in
-`Open ScanSnap.app/Contents/Resources/Licenses`.
+Open ScanSnap uses the MIT license. Bundled components keep their own licenses, included in `Open ScanSnap.app/Contents/Resources/Licenses`. [LICENSE](LICENSE)
 
 ## Credits
 
-[bramheerink/scansnap](https://github.com/bramheerink/scansnap) first worked
-out the scanner's Wi-Fi protocol.
+Bram Heerink’s project first reverse-engineered the scanner’s Wi-Fi protocol. [bramheerink/scansnap](https://github.com/bramheerink/scansnap)
 
-Open ScanSnap is built on this free software, all of it inside the app:
+The app bundles this free software.
 
-- **Scanning:** [SANE](https://gitlab.com/sane-project/backends)
-  (sane-backends, GPL-2.0-or-later with the SANE exception; Open ScanSnap
-  adds the ScanSnap's Wi-Fi to its fujitsu backend) and libusb.
-- **Text recognition:** [Tesseract](https://github.com/tesseract-ocr/tesseract)
-  with its [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast)
-  language data, [Leptonica](http://www.leptonica.org/) (which also measures
-  how far a page's text is turned), [OCRmyPDF](https://github.com/ocrmypdf/OCRmyPDF)
-  and [py3langid](https://github.com/adbar/py3langid).
-- **Images and PDFs:** [Pillow](https://python-pillow.org/),
+- **Scanning** — [SANE](https://gitlab.com/sane-project/backends)
+  (`sane-backends`, GPL-2.0-or-later with the SANE exception) and libusb.
+  Open ScanSnap adds ScanSnap Wi-Fi support to SANE’s fujitsu backend.
+- **Text recognition** — [Tesseract](https://github.com/tesseract-ocr/tesseract)
+  with [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast),
+  [Leptonica](http://www.leptonica.org/) for text skew measurement,
+  [OCRmyPDF](https://github.com/ocrmypdf/OCRmyPDF), and
+  [py3langid](https://github.com/adbar/py3langid).
+- **Images and PDFs** — [Pillow](https://python-pillow.org/),
   [NumPy](https://numpy.org/), [SciPy](https://scipy.org/),
   [scikit-image](https://scikit-image.org/),
   [img2pdf](https://gitlab.mister-muffin.de/josch/img2pdf),
   [pikepdf](https://github.com/pikepdf/pikepdf) with QPDF,
   [pypdfium2](https://github.com/pypdfium2-team/pypdfium2) with PDFium,
   fpdf2, fontTools, uharfbuzz with HarfBuzz, pdfminer.six, imageio, tifffile,
-  libjpeg-turbo, libpng, libtiff, giflib, WebP and OpenJPEG.
-- **The app:** [Python](https://www.python.org/),
+  libjpeg-turbo, libpng, libtiff, giflib, WebP, and OpenJPEG.
+- **App** — [Python](https://www.python.org/),
   [PyObjC](https://github.com/ronaldoussoren/pyobjc),
-  [Sparkle](https://sparkle-project.org/) (updates),
-  [PyInstaller](https://pyinstaller.org/) (the app bundle), psutil, tomli-w,
-  and Tesseract's compression libraries libarchive, xz, zstd, lz4 and libb2.
-- **Their Python dependencies:** annotated-types, attrs, cffi,
-  charset-normalizer, cryptography, jsonschema, jsonschema-specifications,
-  lazy-loader, lxml, markdown-it-py, mdurl, networkx, packaging, pluggy,
-  pycparser, pydantic, pydantic-core, Pygments, referencing, rich, rpds-py,
-  typing-extensions and typing-inspection.
+  [Sparkle](https://sparkle-project.org/) for updates,
+  [PyInstaller](https://pyinstaller.org/) for bundling, psutil, tomli-w,
+  and Tesseract’s compression libraries libarchive, xz, zstd, lz4, and libb2.
+- **Python dependencies** — annotated-types, attrs, cffi, charset-normalizer,
+  cryptography, jsonschema, jsonschema-specifications, lazy-loader, lxml,
+  markdown-it-py, mdurl, networkx, packaging, pluggy, pycparser, pydantic,
+  pydantic-core, Pygments, referencing, rich, rpds-py, typing-extensions,
+  and typing-inspection.
 
-ScanSnap and ScanSnap Home are trademarks of PFU Limited, a Ricoh company.
-Open ScanSnap is not affiliated with or endorsed by PFU or Ricoh. Mac and
-macOS are trademarks of Apple Inc.
+ScanSnap and ScanSnap Home are trademarks of PFU Limited, a Ricoh company. Open ScanSnap is not affiliated with or endorsed by PFU or Ricoh. Mac and macOS are trademarks of Apple Inc.
 
 <a href="https://www.buymeacoffee.com/thomer"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy me a coffee" width="170"></a>
