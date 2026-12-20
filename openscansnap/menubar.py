@@ -13,6 +13,7 @@ import logging
 import math
 import os
 import platform
+import signal
 import socket
 import sys
 import time
@@ -179,6 +180,7 @@ REFRESH_SECONDS = 0.25
 # that does not answer can take longer, and the scanner then drops the
 # reservation by itself within 30 s.
 QUIT_WAIT_SECONDS = 2.0
+QUIT_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 LOG_FILE = config.LOG_DIR / "open-scansnap.log"
 STDERR_FD = 2  # the process's standard error, which native libraries write to
 QUIET_LOGGERS = ("fontTools", "ocrmypdf")
@@ -746,6 +748,7 @@ class MenuBar(NSObject):
         use_debug_logging(self.settings.debug)
 
     def refresh_(self, _timer) -> None:
+        self.quit_if_signalled()
         snapshot = self.monitor.snapshot
         if self.quit_state == QuitState.FINISHING:
             self.finish_quitting(snapshot)
@@ -1005,11 +1008,24 @@ class MenuBar(NSObject):
             self.refresh_(None)  # nothing in progress: quits now
 
     @objc.python_method
+    def quit_if_signalled(self) -> None:
+        """Quit as the Quit menu item does when a signal asked to
+        (quit_on_signals); the signals before this ask once."""
+        global signalled
+        if signalled is None:
+            return
+        signum, signalled = signalled, None
+        log.info("quitting on %s", signal.Signals(signum).name)
+        NSApplication.sharedApplication().terminate_(None)
+
+    @objc.python_method
     def begin_quitting(self) -> bool:
         """Stop scanning and start finishing (finish_quitting); False when
         the user keeps changes under review instead."""
+        quit_at_once_on_signals()
         reviewing = self.review_window
         if reviewing and reviewing.has_changes() and not reviewing.discard_changes():
+            quit_on_signals()
             return False
         self.window.orderOut_(None)
         snapshot = self.monitor.snapshot
@@ -1120,6 +1136,29 @@ def clear_review(store: review.Store) -> None:
         log.exception("cannot clear the scans kept for review")
 
 
+# The signal that asked to quit, until MenuBar.quit_if_signalled takes it up
+signalled: int | None = None
+
+
+def quit_on_signals() -> None:
+    """Quit as the Quit menu item does. The handler only records the signal:
+    it can interrupt logging or a write, which it must not start again. The
+    refresh timer takes it up, even under a dialog."""
+    for each in QUIT_SIGNALS:
+        signal.signal(each, ask_to_quit)
+
+
+def ask_to_quit(signum: int, _frame) -> None:
+    global signalled
+    signalled = signum
+
+
+def quit_at_once_on_signals() -> None:
+    """During a quit, a signal ends the app at once."""
+    for each in QUIT_SIGNALS:
+        signal.signal(each, signal.SIG_DFL)
+
+
 def use_debug_logging(on: bool) -> None:
     """In debug mode the app logs every decision, edge finding included."""
     logging.getLogger("openscansnap").setLevel(logging.DEBUG if on else logging.INFO)
@@ -1171,6 +1210,7 @@ def main() -> None:
     watcher = monitor.Monitor(
         monitor.Connector(), functools.partial(scan_with_settings, store=store)
     )
+    quit_on_signals()  # before any scan
     watcher.start()
     bar = MenuBar.alloc().initWithMonitor_settings_store_(watcher, settings, store)
     app.setDelegate_(bar)  # quits from outside the menu finish as Quit does
