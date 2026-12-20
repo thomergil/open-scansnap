@@ -430,6 +430,13 @@ class SettingsMenuTest(Offscreen):
         self.bar.refresh_(None)
         return scan
 
+    def test_the_menu_shows_the_scanners_state_before_it_changes(self):
+        from openscansnap import menubar
+
+        self.assertEqual(
+            str(self.bar.status_line.title()), menubar.describe(Snapshot())[0]
+        )
+
     def test_a_new_scan_opens_for_review(self):
         self.assertFalse(self.bar.review_item.isEnabled())  # nothing to review
         with mock.patch.object(self.bar, "open_review") as opened:
