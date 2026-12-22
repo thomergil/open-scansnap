@@ -24,7 +24,11 @@ class ScanFlagsTest(unittest.TestCase):
         for patcher in (
             mock.patch.object(config, "load", lambda: load(path)),
             mock.patch.object(job, "run", return_value=Path("scan.pdf")),
-            mock.patch.object(cli, "connected_scanner", return_value=sane.USB_DEVICE),
+            mock.patch.object(
+                cli,
+                "connected_scanner",
+                return_value=sane.Target(sane.USB_DEVICE, sane.Model(None)),
+            ),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -41,6 +45,15 @@ class ScanFlagsTest(unittest.TestCase):
             cli.scan(argparse.Namespace(**args))
         return job.run.call_args.args[1]
 
+    def test_usb_only_setup_never_asks_for_credentials(self):
+        with (
+            mock.patch.object(sane, "WIFI_CAPABLE", False),
+            mock.patch.object(cli.getpass, "getpass") as password,
+            self.assertRaisesRegex(sane.ScanError, "USB"),
+        ):
+            cli.setup(argparse.Namespace(password=True))
+        password.assert_not_called()
+
     def test_flags_override_the_settings_file(self):
         options = self.scan(mode="gray", quality="draft", language="deu")
         self.assertEqual(
@@ -56,7 +69,7 @@ class ScanFlagsTest(unittest.TestCase):
 
     def test_scans_the_scanner_connected(self):
         self.scan()
-        self.assertEqual(job.run.call_args.args[2], sane.USB_DEVICE)
+        self.assertEqual(job.run.call_args.args[2].device_name, sane.USB_DEVICE)
 
     def test_without_flags_the_settings_file_decides(self):
         self.assertEqual(self.scan(), self.file_options)
@@ -106,7 +119,7 @@ class ConnectedScannerTest(unittest.TestCase):
     def test_the_scanner_is_closed_for_scanimage(self):
         device = mock.Mock()
         device.name = sane.USB_DEVICE
-        self.assertEqual(self.connected(device), sane.USB_DEVICE)
+        self.assertEqual(self.connected(device).device_name, sane.USB_DEVICE)
         device.close.assert_called_once()
 
     def test_a_scanner_in_use_or_refusing_says_so(self):

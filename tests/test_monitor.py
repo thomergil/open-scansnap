@@ -69,8 +69,8 @@ class Harness:
             raise reading
         return reading
 
-    def scan(self, device_name):
-        self.scanned_from.append(device_name)
+    def scan(self, target):
+        self.scanned_from.append(target.device_name)
         self.scans.append([connection.closed for connection in self.opened])
         self.scanning.set()
         self.scan_gate.wait()
@@ -100,6 +100,9 @@ class Connection:
     def read(self, names):
         reading = self.harness.next_reading()
         return {name: reading[name] for name in names}
+
+    def settable(self, name):
+        return False
 
     def has(self, name):
         return name in (
@@ -593,6 +596,66 @@ class MonitorTest(unittest.TestCase):
         self.assertTrue(harness.opened[-1].closed)
 
 
+class ModelOfTest(unittest.TestCase):
+    def device(
+        self,
+        model_option: str | None = None,
+        listed: str | None = None,
+        auto_length: bool = False,
+    ) -> mock.Mock:
+        """A scanner that names its model in the scanner-model option
+        (model_option), in its backend's list of scanners (listed), or
+        neither."""
+        options = {"ald"} if auto_length else set()
+        if model_option is not None:
+            options.add(monitor.MODEL_NAME)
+        device = mock.Mock()
+        device.has.side_effect = options.__contains__
+        device.settable.side_effect = options.__contains__
+        device.read_text.return_value = model_option
+        device.listed_model.return_value = listed
+        return device
+
+    def test_length_detection_requires_an_active_writable_option(self):
+        for cap in (0, 1, 33):
+            with self.subTest(cap=cap):
+                library = mock.Mock()
+                ald = saneapi._OptionDescriptor(
+                    name=b"ald", type=saneapi.TYPE_BOOL, cap=cap
+                )
+                library._lib.sane_get_option_descriptor.side_effect = [
+                    mock.Mock(contents=ald),
+                    None,
+                ]
+                library.devices.return_value = []
+                device = saneapi.Device(library, 1, "fujitsu")
+                self.assertEqual(
+                    "--ald=yes" in monitor.model_of(device).options, cap == 1
+                )
+
+    def test_the_model_option_names_the_model_before_the_list(self):
+        device = self.device(model_option="ScanSnap iX500", listed="ScanSnap S1500")
+
+        model = monitor.model_of(device)
+
+        self.assertEqual(model, sane.MODELS["ScanSnap iX500"])
+
+    def test_without_the_model_option_the_list_names_the_model(self):
+        device = self.device(listed="ScanSnap S1500", auto_length=True)
+
+        model = monitor.model_of(device)
+
+        self.assertEqual(model, sane.MODELS["ScanSnap S1500"])
+
+    def test_a_model_that_cannot_be_read_scans_as_one_not_known(self):
+        device = self.device(auto_length=True)
+        device.listed_model.side_effect = saneapi.SaneError(saneapi.IO_ERROR, "gone")
+
+        model = monitor.model_of(device)
+
+        self.assertEqual(model, sane.model_named(None, True))
+
+
 class ConnectorTest(unittest.TestCase):
     """Opening the scanner: on USB when it is there; else on Wi-Fi, set up
     when none is, followed when it does not answer, libsane started afresh
@@ -633,6 +696,7 @@ class ConnectorTest(unittest.TestCase):
                 self.exited = True
 
         for patcher in (
+            mock.patch.object(sane, "WIFI_CAPABLE", True),
             mock.patch.object(saneapi, "Library", Library),
             mock.patch.object(scanner, "set_up", return_value=self.HERE),
             mock.patch.object(scanner, "follow", return_value=self.MOVED),
@@ -642,6 +706,17 @@ class ConnectorTest(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.wifi = monitor.Connector()
+
+    def test_usb_only_never_sets_up_wifi(self):
+        with (
+            mock.patch.object(sane, "WIFI_CAPABLE", False),
+            mock.patch.object(sane, "configured") as read,
+        ):
+            with self.assertRaisesRegex(sane.ScanError, "USB"):
+                self.wifi()
+            read.assert_not_called()
+            scanner.set_up.assert_not_called()
+            scanner.ensure_config.assert_not_called()
 
     def configured(self, value):
         patcher = mock.patch.object(sane, "configured", return_value=value)

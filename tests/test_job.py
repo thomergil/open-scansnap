@@ -30,6 +30,7 @@ from openscansnap import (
 from openscansnap.options import AUTOMATIC_LANGUAGE, ScanMode, ShowThrough
 
 DPI = 300
+IX500 = sane.MODELS["ScanSnap iX500"]  # its scans show the backing all round
 POINTS_PER_INCH = 72
 QUARTER, HALF = 90, 180
 TOLERANCE_INCHES = 0.05
@@ -97,6 +98,22 @@ class AssembleTest(unittest.TestCase):
             image.save(path, dpi=(DPI, DPI))
             self.sides[number] = path
 
+    def test_s1500_keeps_print_below_letter_height(self):
+        image = Image.new("RGB", (2550, 3375), "white")
+        ImageDraw.Draw(image).rectangle((400, 3304, 2100, 3316), fill="black")
+        image.save(self.sides[1], dpi=(DPI, DPI))
+        options = replace(
+            config.default_options(),
+            language="eng",
+            remove_blank=False,
+            mode=ScanMode.COLOR,
+        )
+        result = job.assemble(
+            {1: self.sides[1]}, self.tmp, options, model=sane.MODELS["ScanSnap S1500"]
+        )
+        with Image.open(result.pages[0]) as page:
+            self.assertLess(page.convert("L").getextrema()[0], 64)
+
     def assemble(self, **changes) -> list[tuple[float, float]]:
         """The PDF's page sizes, in inches."""
         pages_dir = self.tmp / "pages"
@@ -104,7 +121,7 @@ class AssembleTest(unittest.TestCase):
         options = replace(
             config.default_options(), remove_blank=False, searchable=False, **changes
         )
-        assembled = job.assemble(self.sides, pages_dir, options)
+        assembled = job.assemble(self.sides, pages_dir, options, model=IX500)
         path = self.tmp / "scan.pdf"
         job.write_pdf(assembled, path, options)
         document = pypdfium2.PdfDocument(path)
@@ -146,7 +163,7 @@ class AssembleTest(unittest.TestCase):
             mock.patch.object(showthrough, "clean", side_effect=clean),
             mock.patch.object(pages, "text_tilt", return_value=None) as measured,
         ):
-            job.assemble(self.sides, pages_dir, options, None, choices)
+            job.assemble(self.sides, pages_dir, options, None, choices, model=IX500)
         return [c.args[0] for c in measured.call_args_list], cleaned
 
     def test_text_straightens_each_side_measured_without_show_through(self):
@@ -311,7 +328,7 @@ class AssembleTest(unittest.TestCase):
                     showthrough, "clean", side_effect=lambda side, *_: side.copy()
                 ),
             ):
-                job.assemble(self.sides, self.tmp, options)
+                job.assemble(self.sides, self.tmp, options, model=IX500)
                 side = got[0]
                 self.assertLess(side.scanned.width, straight[0])  # turned and cut
                 if show_through == ShowThrough.KEEP:
@@ -348,7 +365,9 @@ class AssembleTest(unittest.TestCase):
         ):
             options = config.default_options()
             job.write_pdf(
-                job.assemble(self.sides, self.tmp, options), self.tmp, options
+                job.assemble(self.sides, self.tmp, options, model=IX500),
+                self.tmp,
+                options,
             )
         self.assertEqual(turns.call_args.args[1], ["nld", "deu+eng"])  # turned in them
         self.assertEqual(read_in, ["nld", "deu+eng"])
@@ -362,6 +381,7 @@ class AssembleTest(unittest.TestCase):
             self.tmp,
             options,
             choices={1: ScanMode.COLOR, 2: job.LEAVE_OUT},
+            model=IX500,
         )
         front, back = assembled.sides
         self.assertEqual(front.mode, pages.Mode.COLOR)
@@ -374,9 +394,15 @@ class AssembleTest(unittest.TestCase):
         blank = self.tmp / "blank.tif"
         Image.new("RGB", (2550, 3300), "white").save(blank, dpi=(DPI, DPI))
         options = replace(config.default_options(), language="eng")
-        dropped = job.assemble({1: blank}, self.tmp, options).sides[0]
+        dropped = job.assemble({1: blank}, self.tmp, options, model=IX500).sides[0]
         self.assertEqual(dropped.method, job.BLANK)
-        kept = job.assemble({1: blank}, self.tmp, options, choices={1: ScanMode.GRAY})
+        kept = job.assemble(
+            {1: blank},
+            self.tmp,
+            options,
+            choices={1: ScanMode.GRAY},
+            model=IX500,
+        )
         self.assertEqual(kept.sides[0].mode, pages.Mode.GRAY)
 
     def test_each_sheet_is_told_as_it_is_begun(self):
@@ -393,6 +419,7 @@ class AssembleTest(unittest.TestCase):
                 self.tmp,
                 config.default_options(),
                 lambda sheet, sheets: told.append((sheet, sheets)),
+                model=IX500,
             )
         self.assertEqual(told, [(1, 2), (2, 2)])
 
@@ -421,7 +448,7 @@ class FinishKeepTest(unittest.TestCase):
         sides_dir.mkdir()
         side = sides_dir / "page0001.tif"
         side.write_bytes(b"side")
-        batch = job.Batch("scan", sides_dir, [side], stopped)
+        batch = job.Batch("scan", sides_dir, [side], stopped, IX500)
         page = self.tmp / "0001.jpg"
         result = job.SideResult(1, pages.Mode.COLOR, "colorful", page)
         assembled = job.Assembled([page], "eng", [result])
@@ -456,7 +483,7 @@ class FinishKeepTest(unittest.TestCase):
         side = sides_dir / "page0001.tif"
         Image.new("RGB", (85, 110), "white").save(side, dpi=(DPI, DPI))
 
-        def assemble(sides, pages_dir, options, progress):
+        def assemble(sides, pages_dir, options, progress, *, model):
             page = Path(pages_dir) / "0001.jpg"
             Image.new("RGB", (85, 110), "white").save(page)
             result = job.SideResult(1, pages.Mode.COLOR, "colorful", page)
@@ -469,7 +496,7 @@ class FinishKeepTest(unittest.TestCase):
             ),
         ):
             path = job.finish(
-                job.Batch("scan", sides_dir, [side], None),
+                job.Batch("scan", sides_dir, [side], None, IX500),
                 self.out,
                 self.options,
                 None,

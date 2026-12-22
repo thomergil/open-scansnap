@@ -189,6 +189,47 @@ class SheetTest(unittest.TestCase):
         self.assertIsNone(edges["left"])
         self.assertIsNotNone(edges["right"])
 
+    def test_backing_beside_a_narrow_sheet_crops_its_sides(self):
+        # A receipt on a scanner without overscan (S1500). The scan starts on
+        # the paper and ends a few millimeters past it, with backing beside
+        # it. The trailing edge spans too few sample lines to count as an edge.
+        rng = np.random.default_rng(0)
+        width, height, receipt, past = 2550, 4000, 945, 40
+        gray = np.full((height, width), float(BACKING))
+        left = (width - receipt) // 2
+        gray[: height - past, left : left + receipt] = PAPER
+        gray[500:3000:150, left + 100 : left + receipt - 100] = INK
+        gray = ndimage.gaussian_filter(gray, SOFT_EDGE_PX)
+        gray += rng.normal(0, NOISE, gray.shape)
+        image = Image.fromarray(np.clip(gray, 0, 255).astype(np.uint8)).convert("RGB")
+        result = sheet.straighten_and_crop(image, DPI, backing_beside=True)
+        self.assertLessEqual(abs(result.width - receipt), TOLERANCE_PX)
+        self.assertGreaterEqual(result.height, height - past)
+
+    def test_print_at_both_ends_is_not_backing(self):
+        image = Image.new("RGB", LETTER, (BACKING,) * 3)
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((100, 0, 2400, LETTER[1] - 1), fill="black")
+        draw.rectangle((100, 120, 2400, LETTER[1] - 121), fill="white")
+        edges = sheet.find_edges(sheet._gray(image), DPI, backing_beside=True)
+        self.assertIsNone(edges["top"])
+        self.assertIsNone(edges["bottom"])
+
+    def test_edges_closer_than_any_sheet_are_not_cropped_to(self):
+        # Green card stock on the S1500, darker than its backing: only a
+        # bright stripe on the card reads as paper (2026-12-15).
+        rng = np.random.default_rng(0)
+        width, height, card, stripe = 2550, 1700, 1050, 21
+        gray = np.full((height, width), float(BACKING))
+        left = (width - card) // 2
+        gray[:, left : left + card] = 200
+        gray[:, left + 780 : left + 780 + stripe] = PAPER
+        gray = ndimage.gaussian_filter(gray, SOFT_EDGE_PX)
+        gray += rng.normal(0, NOISE, gray.shape)
+        image = Image.fromarray(np.clip(gray, 0, 255).astype(np.uint8)).convert("RGB")
+        result = sheet.straighten_and_crop(image, DPI, backing_beside=True)
+        self.assertGreaterEqual(result.width, card)
+
     def test_scan_without_backing_is_left_whole(self):
         # nothing to tell paper from: keep everything rather than cut
         blank = Image.new("RGB", LETTER, (PAPER,) * 3)

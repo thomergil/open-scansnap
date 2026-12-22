@@ -202,7 +202,7 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(
             (config.FORMAT, names),
             (
-                2,
+                3,
                 [
                     "debug",
                     "out_dir",

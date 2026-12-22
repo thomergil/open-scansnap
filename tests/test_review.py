@@ -18,6 +18,7 @@ from openscansnap import config, files, job, pages, review, sane
 from openscansnap.options import ScanMode, ShowThrough
 
 DPI = 300
+IX500 = sane.MODELS["ScanSnap iX500"]
 SIZE = (850, 1100)  # pixels: small sides keep the store's writes quick
 
 
@@ -55,7 +56,7 @@ def keep(store: review.Store, tmp: Path, stem="scan_1", sides=2) -> review.Scan:
         else:
             results.append(job.SideResult(number, None, job.BLANK, None))
     assembled = job.Assembled([r.page for r in results if r.page], "eng", results)
-    batch = job.Batch(stem, made / "sides", scanned, None)
+    batch = job.Batch(stem, made / "sides", scanned, None, IX500)
     options = replace(config.default_options(), language="eng")
     pdf = tmp / f"{stem}.pdf"
     pdf.write_bytes(b"the first PDF")
@@ -302,6 +303,18 @@ class StoreTest(StoredScan):
 
 
 class RemakeTest(StoredScan):
+    def test_remake_a_format_two_scan_without_a_model(self):
+        path = self.keep().folder / review.RECORD
+        data = json.loads(path.read_text())
+        del data["model"]
+        data["version"] = 2
+        path.write_text(json.dumps(data))
+        kept = self.store.latest()
+        self.assertEqual(kept.model, IX500)
+        with mock.patch.object(job, "write_pdf", side_effect=write_pdf):
+            self.store.remake(kept, {2: ScanMode.COLOR})
+        self.assertGreater(json.loads(path.read_text())["version"], 2)
+
     def test_the_pdf_is_made_again_as_chosen(self):
         kept = self.keep()
         kept.pdf.chmod(0o640)  # the user's own permissions (not a new file's): kept
