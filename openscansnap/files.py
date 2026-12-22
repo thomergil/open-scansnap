@@ -4,7 +4,6 @@ folders, the owner's only."""
 
 import contextlib
 import fcntl
-import glob
 import os
 import shutil
 import stat
@@ -91,20 +90,6 @@ def _swap_in(new: Path, path: Path) -> None:
 def _os_error(error: NSError) -> OSError:
     # job adds its own period
     return OSError(error.localizedDescription().removesuffix("."))
-
-
-def leftovers(path: Path) -> list[Path]:
-    """The new files replace_with left beside path when it was interrupted."""
-    pattern = f"{glob.escape(_leftover_prefix(path))}*{glob.escape(path.suffix)}"
-    return [
-        found
-        for found in path.parent.glob(pattern)
-        if found.is_file() and not found.is_symlink()
-    ]
-
-
-def _leftover_prefix(path: Path) -> str:
-    return f".{path.stem}-"
 
 
 def private_dir(path: Path) -> Path:

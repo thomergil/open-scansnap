@@ -286,12 +286,11 @@ class Store:
 
     def prune(self) -> None:
         """Remove every scan but those held and the latest whose PDF may
-        still be there, and what a crash left half written; and the files
-        files.replace_with left beside any scan's PDF when interrupted. Only
-        the store's own folders go, never through a link, and never one
-        whose record cannot be read (a later version of the app may read
-        it); what cannot be removed is logged and left. The PDFs are looked
-        at outside the lock: a slow drive does not hold up hold."""
+        still be there, and what a crash left half written. Only the store's
+        own folders go, never through a link, and never one whose record
+        cannot be read (a later version of the app may read it); what cannot
+        be removed is logged and left. The PDFs are looked at outside the
+        lock: a slow drive does not hold up hold."""
         scans = self.scans()
         present = {scan.name for scan in scans if pdf_may_exist(scan.pdf)}
         with self._lock:
@@ -311,16 +310,6 @@ class Store:
                         doomed.append(trash)
                 except OSError as e:
                     log.warning("cannot remove the review of %s: %s", folder.name, e)
-        for scan in scans:
-            if checked_pdf(scan.pdf) is None:
-                continue
-            try:
-                for leftover in files.leftovers(scan.pdf):
-                    leftover.unlink()
-            except OSError as e:
-                log.warning(
-                    "cannot clear what was left beside %s: %s", scan.pdf.name, e
-                )
         for trash in doomed:
             shutil.rmtree(
                 trash,
