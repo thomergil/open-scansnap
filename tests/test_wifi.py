@@ -509,7 +509,7 @@ class WifiTest(unittest.TestCase):
             FakeIX500(scanner),
             mock.patch.object(sane, "CONFIG_DIR", self.config),
             # every side blank: no OCR needed
-            mock.patch.object(job, "assemble", return_value=job.Assembled([], "", [])),
+            mock.patch.object(job, "assemble", return_value=job.Assembled([])),
             self.assertRaisesRegex(sane.ScanError, "blank"),
         ):
             job.run(

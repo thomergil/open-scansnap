@@ -59,9 +59,8 @@ class SheetTest(unittest.TestCase):
         for upside_down in (False, True):
             for tilt in (1.5, -1.5):
                 with self.subTest(upside_down=upside_down, tilt=tilt):
-                    result = sheet.straighten_and_crop(
-                        scan(page(upside_down), tilt), DPI
-                    )
+                    scanned = scan(page(upside_down), tilt)
+                    result = sheet.find_crop(scanned, DPI).apply(scanned)
                     self.assertLessEqual(abs(result.width - LETTER[0]), TOLERANCE_PX)
                     self.assertLessEqual(abs(result.height - LETTER[1]), TOLERANCE_PX)
                     gray = np.asarray(result.convert("L"), dtype=np.float64)
@@ -202,7 +201,7 @@ class SheetTest(unittest.TestCase):
         gray = ndimage.gaussian_filter(gray, SOFT_EDGE_PX)
         gray += rng.normal(0, NOISE, gray.shape)
         image = Image.fromarray(np.clip(gray, 0, 255).astype(np.uint8)).convert("RGB")
-        result = sheet.straighten_and_crop(image, DPI, backing_beside=True)
+        result = sheet.find_crop(image, DPI, backing_beside=True).apply(image)
         self.assertLessEqual(abs(result.width - receipt), TOLERANCE_PX)
         self.assertGreaterEqual(result.height, height - past)
 
@@ -227,13 +226,13 @@ class SheetTest(unittest.TestCase):
         gray = ndimage.gaussian_filter(gray, SOFT_EDGE_PX)
         gray += rng.normal(0, NOISE, gray.shape)
         image = Image.fromarray(np.clip(gray, 0, 255).astype(np.uint8)).convert("RGB")
-        result = sheet.straighten_and_crop(image, DPI, backing_beside=True)
+        result = sheet.find_crop(image, DPI, backing_beside=True).apply(image)
         self.assertGreaterEqual(result.width, card)
 
     def test_scan_without_backing_is_left_whole(self):
         # nothing to tell paper from: keep everything rather than cut
         blank = Image.new("RGB", LETTER, (PAPER,) * 3)
-        self.assertEqual(sheet.straighten_and_crop(blank, DPI).size, LETTER)
+        self.assertEqual(sheet.find_crop(blank, DPI).apply(blank).size, LETTER)
 
 
 if __name__ == "__main__":

@@ -81,6 +81,28 @@ class SheetTurnsTest(unittest.TestCase):
         self.assertEqual(job.sheet_turns(detections, ["eng", "eng"]), [HALF, HALF])
 
 
+class RecipeRecordTest(unittest.TestCase):
+    def test_a_recipe_round_trips_through_its_record(self):
+        crop = sheet.Crop(1.5, 240, (10, 20, 500, 700))
+        recipe = job.Recipe(crop, 0.01, 90, config.default_options(), "nld+deu")
+        again = job.Recipe.from_record(recipe.record(), config.FORMAT, "x")
+        self.assertEqual(again, recipe)
+        self.assertEqual(again.key, recipe.key)
+
+    def test_stored_as_a_mode_is_what_a_side_given_that_mode_gets(self):
+        settings = config.default_options()
+        recipe = job.Recipe(None, 0.01, 90, settings, "eng")
+        for mode in ScanMode:
+            with self.subTest(mode=mode):
+                stored = recipe.stored_as(mode)
+                self.assertEqual(
+                    stored.options, replace(settings, mode=mode, remove_blank=False)
+                )
+                self.assertEqual(stored.crop, recipe.crop)
+                self.assertEqual(stored.tilt, recipe.tilt)
+                self.assertEqual(stored.turn, recipe.turn)
+
+
 @unittest.skipUnless(shutil.which(pages.TESSERACT), "needs Tesseract")
 class AssembleTest(unittest.TestCase):
     """One fed sheet (as the scanner sends it: backing around a tilted
@@ -111,7 +133,7 @@ class AssembleTest(unittest.TestCase):
         result = job.assemble(
             {1: self.sides[1]}, self.tmp, options, model=sane.MODELS["ScanSnap S1500"]
         )
-        with Image.open(result.pages[0]) as page:
+        with Image.open(result.pages[0].page) as page:
             self.assertLess(page.convert("L").getextrema()[0], 64)
 
     def assemble(self, **changes) -> list[tuple[float, float]]:
@@ -123,7 +145,8 @@ class AssembleTest(unittest.TestCase):
         )
         assembled = job.assemble(self.sides, pages_dir, options, model=IX500)
         path = self.tmp / "scan.pdf"
-        job.write_pdf(assembled, path, options)
+        path.touch()
+        job.make_pdf(assembled.pages, path)
         document = pypdfium2.PdfDocument(path)
         try:
             return [
@@ -142,15 +165,18 @@ class AssembleTest(unittest.TestCase):
     def test_sheets_are_cropped_to_their_edges(self):
         self.assertSizes(self.assemble(), [n / DPI for n in LETTER])
 
-    def measured(self, mode=ScanMode.AUTO, choices=None, show_through=None):
+    def measured(self, mode=ScanMode.AUTO, show_through=None):
         """The sides pages.text_tilt measured, and the sides show-through
         returned."""
         cleaned = []
 
-        def clean(side, other, dpi):
-            out = side.copy()  # what clean made, not its input
-            cleaned.append(out)
-            return out
+        class FakePaint:
+            pixels = Image.new("RGBA", (1, 1))
+
+            def apply(self, side):
+                out = side.copy()  # A new image, distinct from the input.
+                cleaned.append(out)
+                return out
 
         options = replace(
             config.default_options(), mode=mode, remove_blank=False, searchable=False
@@ -160,10 +186,10 @@ class AssembleTest(unittest.TestCase):
         pages_dir = self.tmp / "pages"
         pages_dir.mkdir(exist_ok=True)
         with (
-            mock.patch.object(showthrough, "clean", side_effect=clean),
+            mock.patch.object(showthrough, "find_paint", return_value=FakePaint()),
             mock.patch.object(pages, "text_tilt", return_value=None) as measured,
         ):
-            job.assemble(self.sides, pages_dir, options, None, choices, model=IX500)
+            job.assemble(self.sides, pages_dir, options, model=IX500)
         return [c.args[0] for c in measured.call_args_list], cleaned
 
     def test_text_straightens_each_side_measured_without_show_through(self):
@@ -173,17 +199,37 @@ class AssembleTest(unittest.TestCase):
         for got, side in zip(measured, cleaned, strict=True):
             self.assertIs(got, side)  # measured as show-through left it
 
-    def test_a_photo_is_not_turned_by_lines_in_it(self):
-        self.assertEqual(self.measured(ScanMode.PHOTO)[0], [])
-        # a side's own choice decides for that side
-        measured, cleaned = self.measured(choices={2: ScanMode.PHOTO})
-        self.assertEqual(len(measured), 1)
-        self.assertIs(measured[0], cleaned[0])
-        self.assertEqual(len(self.measured(ScanMode.PHOTO, {1: ScanMode.GRAY})[0]), 1)
+    def test_a_photos_tilt_is_measured(self):
+        # When the scan crops, every side's tilt is measured regardless of
+        # mode. A photo page does not use the tilt, but its recipe keeps it
+        # so review can level the side if it is re-stored in another mode.
+        measured, _ = self.measured(ScanMode.PHOTO)
+        self.assertEqual(len(measured), 2)
 
-    def test_as_scanned_turns_no_side_whatever_its_choice(self):
+    def test_a_photo_is_stored_unlevelled_its_recipe_keeping_the_tilt(self):
+        stored = []
+
+        def store_side(side, recipe, dpi, pages_dir, number):
+            stored.append((side, recipe))
+            return job.SideResult(number, None, job.BLANK, None, recipe)
+
+        options = replace(
+            config.default_options(), mode=ScanMode.PHOTO, searchable=False
+        )
+        with (
+            mock.patch.object(pages, "text_tilt", return_value=math.radians(1)),
+            mock.patch.object(job, "store_side", side_effect=store_side),
+        ):
+            job.assemble(self.sides, self.tmp, options, model=IX500)
+        (front, front_recipe), _ = stored
+        with Image.open(self.sides[1]) as raw:
+            cropped = front_recipe.crop.apply(raw.convert("RGB"))
+        self.assertEqual(front.scanned.size, cropped.size)  # Not rotated or cut.
+        self.assertIsNotNone(front_recipe.tilt)  # Used by review's other modes.
+
+    def test_as_scanned_turns_no_side(self):
         # the whole scan, backing and all: what Leptonica misreads
-        measured, _ = self.measured(ScanMode.AS_SCANNED, {1: ScanMode.COLOR})
+        measured, _ = self.measured(ScanMode.AS_SCANNED)
         self.assertEqual(measured, [])
 
     def test_show_through_kept_cleans_nothing(self):
@@ -213,7 +259,8 @@ class AssembleTest(unittest.TestCase):
             ):
                 options = replace(default, show_through=show_through, mode=mode)
                 side = job.SheetSide(plain, cleaned)
-                job.prepare_side(side, DPI, options, self.tmp, 1, None)
+                recipe = job.Recipe(None, None, None, options, None)
+                job.store_side(side, recipe, DPI, self.tmp, 1)
                 prepare.assert_called_once()
                 self.assertIs(prepare.call_args.args[0], decides)
                 self.assertIs(prepare.call_args.kwargs.get("print_from"), print_from)
@@ -230,7 +277,8 @@ class AssembleTest(unittest.TestCase):
         options = replace(config.default_options(), language="eng")
         self.assertIsNotNone(pages.prepare(soaked, DPI, options))  # as scanned
         side = job.SheetSide(soaked, clean)
-        result = job.prepare_side(side, DPI, options, self.tmp, 2, 0)
+        recipe = job.Recipe(None, None, 0, options, "eng")
+        result = job.store_side(side, recipe, DPI, self.tmp, 2)
         self.assertIsNone(result.page)
 
     @unittest.skipUnless(bundle.leptonica(), "needs Leptonica")
@@ -266,21 +314,30 @@ class AssembleTest(unittest.TestCase):
     def test_cleaned_sides_and_their_turns_are_what_is_stored(self):
         cleaned = {}
 
-        def clean(side, other, dpi):
-            out = side.copy()  # a new image: what clean made, not its input
-            cleaned[id(out)] = (side, other)
-            return out
+        class FakePaint:
+            pixels = Image.new("RGBA", (1, 1))
+
+            def __init__(self, side, other):
+                self._side, self._other = side, other
+
+            def apply(self, side):
+                out = side.copy()  # A new image, distinct from the input.
+                cleaned[id(out)] = (self._side, self._other)
+                return out
+
+        def find_paint(side, other, dpi):
+            return FakePaint(side, other)
 
         with (
-            mock.patch.object(showthrough, "clean", side_effect=clean) as clean_calls,
-            mock.patch.object(job, "sheet_turns", return_value=[90, 270]) as turns,
             mock.patch.object(
-                job, "prepare_side", side_effect=job.prepare_side
-            ) as prepare,
+                showthrough, "find_paint", side_effect=find_paint
+            ) as find_paint_calls,
+            mock.patch.object(job, "sheet_turns", return_value=[90, 270]) as turns,
+            mock.patch.object(job, "store_side", side_effect=job.store_side) as prepare,
         ):
             self.assemble()
         (front, back, _), (back_again, front_again, _) = (
-            c.args for c in clean_calls.call_args_list
+            c.args for c in find_paint_calls.call_args_list
         )
         # each side is cleaned of the other side as scanned; both, as scanned
         # and cleaned, go to be stored (SheetSide.prepared picks), and the
@@ -296,22 +353,21 @@ class AssembleTest(unittest.TestCase):
             [side.image for side in turns.call_args.args[0]],
             [side.cleaned for side in stored],
         )
-        self.assertEqual([c.args[5] for c in prepare.call_args_list], [90, 270])
+        self.assertEqual([c.args[1].turn for c in prepare.call_args_list], [90, 270])
 
     def test_text_turns_the_side_as_scanned_and_as_cleaned_alike(self):
         # a black and white page's ink comes from the side as scanned, its
         # decisions from the cleaned side: they must line up
         with Image.open(self.sides[1]) as raw:
-            straight = sheet.straighten_and_crop(raw.convert("RGB"), DPI).size
+            rgb = raw.convert("RGB")
+            straight = sheet.find_crop(rgb, DPI).apply(rgb).size
         for show_through in ShowThrough:
             got = []
 
-            def prepare_side(
-                side, dpi, options, pages_dir, number, turn, tilt=None, got=got
-            ):
+            def store_side(side, recipe, dpi, pages_dir, number, got=got):
                 got.append(side)
                 page = pages_dir / f"{number}.png"
-                return job.SideResult(number, pages.Mode.LINEART, "otsu", page)
+                return job.SideResult(number, pages.Mode.LINEART, "otsu", page, recipe)
 
             options = replace(
                 config.default_options(),
@@ -323,9 +379,11 @@ class AssembleTest(unittest.TestCase):
             with (
                 self.subTest(show_through=show_through),
                 mock.patch.object(pages, "text_tilt", return_value=math.radians(1)),
-                mock.patch.object(job, "prepare_side", side_effect=prepare_side),
+                mock.patch.object(job, "store_side", side_effect=store_side),
                 mock.patch.object(  # cleaned as the side itself: equal pixels
-                    showthrough, "clean", side_effect=lambda side, *_: side.copy()
+                    showthrough,
+                    "find_paint",
+                    return_value=mock.Mock(apply=lambda side: side.copy()),
                 ),
             ):
                 job.assemble(self.sides, self.tmp, options, model=IX500)
@@ -352,64 +410,41 @@ class AssembleTest(unittest.TestCase):
     def test_each_side_is_read_in_its_language_and_the_pdf_in_all(self):
         read_in = []
 
-        def prepare_side(side, dpi, options, pages_dir, number, turn, tilt=None):
-            read_in.append(options.language)
+        def store_side(side, recipe, dpi, pages_dir, number):
+            read_in.append(recipe.options.language)
             page = pages_dir / f"{number}.png"
-            return job.SideResult(number, pages.Mode.LINEART, "otsu", page)
+            return job.SideResult(number, pages.Mode.LINEART, "otsu", page, recipe)
 
         with (
             mock.patch.object(job, "language_of", side_effect=["nld", "deu+eng"]),
             mock.patch.object(job, "sheet_turns", return_value=[0, 0]) as turns,
-            mock.patch.object(job, "prepare_side", side_effect=prepare_side),
+            mock.patch.object(job, "store_side", side_effect=store_side),
             mock.patch.object(pdf, "write") as write,
         ):
             options = config.default_options()
-            job.write_pdf(
-                job.assemble(self.sides, self.tmp, options, model=IX500),
-                self.tmp,
-                options,
+            path = self.tmp / "scan.pdf"
+            path.touch()
+            job.make_pdf(
+                job.assemble(self.sides, self.tmp, options, model=IX500).pages, path
             )
         self.assertEqual(turns.call_args.args[1], ["nld", "deu+eng"])  # turned in them
         self.assertEqual(read_in, ["nld", "deu+eng"])
         # every language read, in the order they came
         self.assertEqual(write.call_args.args[2].language, "nld+deu+eng")
 
-    def test_a_sides_choice_overrides_the_scans_mode(self):
-        options = replace(config.default_options(), language="eng", searchable=False)
-        assembled = job.assemble(
-            self.sides,
-            self.tmp,
-            options,
-            choices={1: ScanMode.COLOR, 2: job.LEAVE_OUT},
-            model=IX500,
-        )
-        front, back = assembled.sides
-        self.assertEqual(front.mode, pages.Mode.COLOR)
-        self.assertEqual(
-            (back.mode, back.method, back.page), (None, job.LEFT_OUT, None)
-        )
-        self.assertEqual(assembled.pages, [front.page])
-
-    def test_a_blank_side_given_a_mode_is_kept(self):
-        blank = self.tmp / "blank.tif"
-        Image.new("RGB", (2550, 3300), "white").save(blank, dpi=(DPI, DPI))
-        options = replace(config.default_options(), language="eng")
-        dropped = job.assemble({1: blank}, self.tmp, options, model=IX500).sides[0]
-        self.assertEqual(dropped.method, job.BLANK)
-        kept = job.assemble(
-            {1: blank},
-            self.tmp,
-            options,
-            choices={1: ScanMode.GRAY},
-            model=IX500,
-        )
-        self.assertEqual(kept.sides[0].mode, pages.Mode.GRAY)
-
     def test_each_sheet_is_told_as_it_is_begun(self):
         told = []
         with (
             mock.patch.object(
-                job, "prepare_side", return_value=job.SideResult(1, None, "blank", None)
+                job,
+                "store_side",
+                return_value=job.SideResult(
+                    1,
+                    None,
+                    "blank",
+                    None,
+                    job.Recipe(None, None, None, config.default_options(), None),
+                ),
             ),
             mock.patch.object(job, "language_of", return_value="eng"),
             mock.patch.object(job, "sheet_turns", return_value=[0, 0]),
@@ -425,11 +460,11 @@ class AssembleTest(unittest.TestCase):
 
     def test_steps_switched_off_are_not_run(self):
         with (
-            mock.patch.object(showthrough, "clean") as clean,
+            mock.patch.object(showthrough, "find_paint") as find_paint,
             mock.patch.object(job, "sheet_turns") as turns,
         ):
             self.assemble(show_through=ShowThrough.KEEP, upright=False)
-        clean.assert_not_called()
+        find_paint.assert_not_called()
         turns.assert_not_called()
 
 
@@ -450,12 +485,13 @@ class FinishKeepTest(unittest.TestCase):
         side.write_bytes(b"side")
         batch = job.Batch("scan", sides_dir, [side], stopped, IX500)
         page = self.tmp / "0001.jpg"
-        result = job.SideResult(1, pages.Mode.COLOR, "colorful", page)
-        assembled = job.Assembled([page], "eng", [result])
+        recipe = job.Recipe(None, None, None, self.options, "eng")
+        result = job.SideResult(1, pages.Mode.COLOR, "colorful", page, recipe)
+        assembled = job.Assembled([result])
         with (
             mock.patch.object(job, "assemble", return_value=assembled),
             mock.patch.object(
-                job, "write_pdf", side_effect=lambda a, p, o: p.write_bytes(b"%PDF")
+                pdf, "write", side_effect=lambda pages, p, o: p.write_bytes(b"%PDF")
             ),
         ):
             path = job.finish(batch, self.out, self.options, None, keep)
@@ -486,13 +522,14 @@ class FinishKeepTest(unittest.TestCase):
         def assemble(sides, pages_dir, options, progress, *, model):
             page = Path(pages_dir) / "0001.jpg"
             Image.new("RGB", (85, 110), "white").save(page)
-            result = job.SideResult(1, pages.Mode.COLOR, "colorful", page)
-            return job.Assembled([page], "eng", [result])
+            recipe = job.Recipe(None, None, None, options, "eng")
+            result = job.SideResult(1, pages.Mode.COLOR, "colorful", page, recipe)
+            return job.Assembled([result])
 
         with (
             mock.patch.object(job, "assemble", side_effect=assemble),
             mock.patch.object(
-                job, "write_pdf", side_effect=lambda a, p, o: p.write_bytes(b"%PDF")
+                pdf, "write", side_effect=lambda pages, p, o: p.write_bytes(b"%PDF")
             ),
         ):
             path = job.finish(

@@ -212,7 +212,7 @@ def _show_through_on_some_pages(user: dict) -> None:
         ).value
 
 
-# Format 3 adds the scanner model to review records. Settings stay the same.
+# Format 3 records scanner geometry for review. Settings stay the same.
 _UPGRADES = {2: _show_through_on_some_pages, 3: lambda user: None}
 
 

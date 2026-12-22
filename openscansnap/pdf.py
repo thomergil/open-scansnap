@@ -14,15 +14,20 @@ JPEG_QUALITY = 90
 LINEART_COMPRESSION = "group4"  # CCITT, lossless; img2pdf embeds it as is
 
 
+def page_suffix(mode: Mode) -> str:
+    return ".tif" if mode == Mode.LINEART else ".jpg"
+
+
 def save_page(page: Page, directory: Path, number: int) -> Path:
-    """Save a page in the form the PDF stores it, with its resolution;
-    return the file."""
+    """Save a page in the format the PDF embeds, and return its path.
+
+    The file suffix depends on the page's mode.
+    """
     dpi = (page.dpi, page.dpi)
+    path = directory / f"{number:04d}{page_suffix(page.mode)}"
     if page.mode == Mode.LINEART:
-        path = directory / f"{number:04d}.tif"
         page.image.save(path, compression=LINEART_COMPRESSION, dpi=dpi)
     else:
-        path = directory / f"{number:04d}.jpg"
         page.image.save(path, quality=JPEG_QUALITY, dpi=dpi)
     return path
 

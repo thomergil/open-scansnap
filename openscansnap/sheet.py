@@ -82,24 +82,62 @@ class Edge:
     tilt: float  # radians, counterclockwise
 
 
-def straighten_and_crop(
-    image: Image.Image, dpi: int, backing_beside: bool = False
-) -> Image.Image:
-    """The sheet in a raw scan, straight by its edges and without backing;
-    backing_beside: the scanner shows backing only beside the sheet."""
+@dataclass(frozen=True)
+class Crop:
+    """How to straighten and crop a raw scan, as measured by find_crop.
+
+    apply reproduces the result exactly on the same scan.
+    """
+
+    angle: float  # sheet tilt in degrees; apply rotates by -angle
+    fill: int  # backing level, used for corners uncovered by rotation
+    box: tuple[int, int, int, int] | None  # left, top, right, bottom; None: no crop
+
+    def record(self) -> dict:
+        """Return the crop as JSON-compatible values."""
+        return {
+            "angle": self.angle,
+            "fill": self.fill,
+            "box": None if self.box is None else list(self.box),
+        }
+
+    @classmethod
+    def from_record(cls, record: dict) -> "Crop":
+        """Rebuild a crop from the output of record()."""
+        return cls(
+            record["angle"],
+            record["fill"],
+            None if record["box"] is None else tuple(record["box"]),
+        )
+
+    def apply(self, image: Image.Image) -> Image.Image:
+        if self.angle:
+            image = image.rotate(
+                -self.angle,  # PIL rotates counterclockwise
+                resample=Image.Resampling.BICUBIC,
+                fillcolor=(self.fill,) * len(image.getbands()),
+            )
+        if self.box is not None:
+            image = image.crop(self.box)
+        return image
+
+
+def find_crop(image: Image.Image, dpi: int, backing_beside: bool = False) -> Crop:
+    """Measure the rotation and crop that isolate the sheet in a raw scan.
+
+    Set backing_beside when the scanner shows backing only beside the sheet.
+    Keep the full length if the top and bottom edges are uncertain.
+    """
     gray = _gray(image)
     edges = find_edges(gray, dpi, backing_beside)
     tilts = _tilts(edges)
+    angle, fill = 0.0, 0
     if tilts:
         angle = float(np.degrees(np.median(tilts)))
-        if abs(angle) > 0:
-            level = _backing(gray, dpi, backing_beside)[0]
-            image = image.rotate(
-                -angle,  # PIL turns counterclockwise; the sheet is turned by angle
-                resample=Image.Resampling.BICUBIC,
-                fillcolor=(round(level),) * len(image.getbands()),
-            )
-            gray = _gray(image)
+        if angle:
+            fill = round(_backing(gray, dpi, backing_beside)[0])
+            turned = Crop(angle, fill, None).apply(image)
+            gray = _gray(turned)
             log.debug("sheet: turned %.2f degrees; its edges again", angle)
             edges = find_edges(gray, dpi, backing_beside)
     expected = NO_BACKING_SIDES if backing_beside else ()
@@ -114,7 +152,8 @@ def straighten_and_crop(
         _position(edges["bottom"], float(height)),
     )
     log.debug("sheet: tilt %s, box %s", tilts, box)
-    return image.crop(tuple(round(v) for v in box))
+    cropped = tuple(round(v) for v in box)
+    return Crop(angle, fill, cropped)
 
 
 def turned_level(sheet: Image.Image, tilt: float, band: int) -> Image.Image:
