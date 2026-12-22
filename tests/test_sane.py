@@ -35,6 +35,21 @@ class ScannerTest(unittest.TestCase):
             ):
                 sane.Scanner(host, hostid, password)
 
+    def test_usb_backend_cannot_read_saved_credentials(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(sane, "CONFIG_DIR", Path(tmp) / "sane.d"),
+            mock.patch.object(sane, "WIFI_CAPABLE", False),
+        ):
+            scanner = sane.Scanner(HOST, HOSTID, "1234")
+            sane.write_config(scanner)
+            directory = Path(sane.environment()["SANE_CONFIG_DIR"])
+            self.assertEqual(
+                (directory / "fujitsu.conf").read_text().splitlines(),
+                list(sane.USB_LINES),
+            )
+            self.assertEqual(sane.configured(), scanner)
+
     def test_config_names_the_scanner(self):
         with (
             tempfile.TemporaryDirectory() as tmp,
@@ -207,14 +222,14 @@ class ModelTest(unittest.TestCase):
                 self.assertIn("--ald=yes", offered.options)
                 self.assertNotIn("--ald=yes", not_offered.options)
 
-    def test_a_known_model_scans_as_listed_whatever_its_backend_offers(self):
+    def test_known_models_only_request_available_options(self):
         for name, known in sane.MODELS.items():
             with self.subTest(name=name):
                 offered = sane.model_named(name, has_auto_length=True)
                 not_offered = sane.model_named(name, has_auto_length=False)
 
                 self.assertEqual(offered, known)
-                self.assertEqual(not_offered, known)
+                self.assertEqual(not_offered, replace(known, options=()))
 
 
 class ScanCommandTest(unittest.TestCase):

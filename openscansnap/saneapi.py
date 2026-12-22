@@ -37,6 +37,11 @@ class SaneError(Exception):
         self.status = status
 
 
+# sane.h, SANE_Option_Descriptor.cap
+CAP_SOFT_SELECT = 1
+CAP_INACTIVE = 1 << 5
+
+
 class _OptionDescriptor(ctypes.Structure):  # SANE_Option_Descriptor
     _fields_ = [
         ("name", ctypes.c_char_p),
@@ -61,15 +66,14 @@ class _DeviceDescriptor(ctypes.Structure):  # SANE_Device
 
 
 class Library:
-    """libsane, initialised for the scanners configured in config_dir."""
+    """libsane with the same configuration as scanimage."""
 
-    def __init__(self, path: Path = LIBRARY, config_dir: Path | None = None):
+    def __init__(self, path: Path = LIBRARY):
         if not path.exists():
             raise sane.ScanError(
                 f"{path} not found; build SANE first (see docs/DEVELOPMENT.md)"
             )
-        # read by libsane; scanimage gets the same
-        os.environ.update(bundle.sane_environment(config_dir or sane.CONFIG_DIR))
+        os.environ.update(sane.environment())
         self._lib = lib = ctypes.CDLL(str(path))
         lib.sane_strstatus.restype = ctypes.c_char_p
         lib.sane_strstatus.argtypes = [ctypes.c_int]
@@ -133,11 +137,15 @@ class Device:
         self.name = name  # as opened
         self._library, self._lib, self._handle = library, library._lib, handle
         self._options = {}  # option name: (number, type, size in bytes)
+        self._settable = set()
         number = 1  # option 0 is the option count
         while descriptor := self._lib.sane_get_option_descriptor(handle, number):
             option = descriptor.contents
             if option.name and option.type in (TYPE_BOOL, TYPE_INT, TYPE_STRING):
-                self._options[option.name.decode()] = (number, option.type, option.size)
+                key = option.name.decode()
+                self._options[key] = (number, option.type, option.size)
+                if option.cap & CAP_SOFT_SELECT and not option.cap & CAP_INACTIVE:
+                    self._settable.add(key)
             number += 1
 
     def read(self, names: tuple[str, ...]) -> dict[str, int]:
@@ -159,6 +167,9 @@ class Device:
             if name == self.name or name.startswith(f"{self.name}:"):
                 return model
         return None
+
+    def settable(self, name: str) -> bool:
+        return name in self._settable
 
     def has(self, name: str) -> bool:
         """Whether the scanner has this option (some come with the backend

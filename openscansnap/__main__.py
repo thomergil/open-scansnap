@@ -26,6 +26,10 @@ log = logging.getLogger("openscansnap")
 
 
 def setup(args: argparse.Namespace) -> None:
+    if not sane.WIFI_CAPABLE:
+        raise sane.ScanError(
+            "Wi-Fi setup requires a Wi-Fi build of SANE. Connect by USB or install Open ScanSnap."
+        )
     password = getpass.getpass("Scanner password: ") if args.password else None
     hostid = None if args.hostid is None else parse_hostid(args.hostid)
     configured = scanner.set_up(args.host, hostid, password)

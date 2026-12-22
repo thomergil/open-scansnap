@@ -34,8 +34,8 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import config, files, job, logs, pages, sane, sheet, showthrough
-from .options import Options
+from . import config, files, job, logs, pages, pdf, sane, sheet, showthrough
+from .options import Options, ScanMode
 
 log = logging.getLogger(__name__)
 
@@ -55,18 +55,6 @@ LAYOUT = 2  # store layout version; records without it are layout 1
 LEFT_OUT_ERROR = "every page would be left out; the PDF stays as it is"
 
 
-class OtherLayout(ValueError):
-    """The record uses a layout this version cannot read.
-
-    earlier is True for an older layout, which is pruned quietly; a newer
-    layout is left alone for the newer version."""
-
-    def __init__(self, message: str, earlier: bool):
-        super().__init__(message)
-        self.earlier = earlier
-
-
-# These functions name every file in a scan's folder; nothing globs for them.
 def side_image_path(folder: Path, number: int) -> Path:
     return folder / SIDES / SIDE_NAME.format(number)
 
@@ -79,14 +67,14 @@ def page_result_path(folder: Path, number: int, recipe: job.Recipe) -> Path:
     """Path of the JSON result for a side's page made by recipe.
 
     It holds the mode, method and page file name (null when blank). It is
-    written last, so its existence means the page is complete."""
+    written after the image and checked on the page thread."""
     return folder / PAGES / f"{number:04d}-{recipe.key}.json"
 
 
 def page_path(folder: Path, number: int, recipe: job.Recipe, suffix: str) -> Path:
     """Path of a side's page made by recipe; suffix is .tif or .jpg.
 
-    Written once, never overwritten."""
+    The recipe key includes the processing version."""
     return folder / PAGES / f"{number:04d}-{recipe.key}{suffix}"
 
 
@@ -97,7 +85,7 @@ def page_thumbnail_path(folder: Path, number: int, recipe: job.Recipe) -> Path:
 def paint_path(folder: Path, number: int, key: str) -> Path:
     """Path of a side's show-through paint PNG for the crop pair key.
 
-    Written once, never overwritten."""
+    The paint key includes both crops and the processing version."""
     return folder / PAINT / f"{number:04d}-{key}.png"
 
 
@@ -110,6 +98,7 @@ def paint_key(crop: sheet.Crop | None, other: sheet.Crop | None) -> str:
     """Cache key for a side's paint, from its crop and its partner's crop."""
     return job.key_of(
         {
+            "processing": job.__version__,
             "crop": None if crop is None else crop.record(),
             "other": None if other is None else other.record(),
         }
@@ -145,6 +134,7 @@ class Scan:
     sides: tuple[job.SideResult, ...]  # current results
     scan_recipes: tuple[job.Recipe, ...]  # recipes from the original scan
     pages: tuple[int, ...]  # side numbers in the PDF, in order
+    scan_pages: tuple[int, ...]  # included in the original scan
 
     @property
     def name(self) -> str:
@@ -163,20 +153,28 @@ class Scan:
             return None
         return self.sides[number - 1].page
 
+    def recipe_for(self, number: int, mode: ScanMode) -> job.Recipe:
+        """Reuse the saved page for its mode. New previews use current processing."""
+        current = self.sides[number - 1]
+        if number in self.pages and mode == current.recipe.options.mode:
+            return current.recipe
+        original = self.scan_recipes[number - 1]
+        if (
+            mode == original.options.mode
+            and number in self.scan_pages
+            and number in self.pages
+        ):
+            return replace(original, processing=job.__version__)
+        return original.stored_as(mode)
+
     def thumbnail(self, number: int) -> Path:
         """The thumbnail of the side's current page, or of the raw side when
         it is not in the PDF."""
         if number in self.pages:
             recipe = self.sides[number - 1].recipe
-            return page_thumbnail_path(self.folder, number, recipe)
+            if recipe.legacy_backing is None:
+                return page_thumbnail_path(self.folder, number, recipe)
         return self.side_thumbnail(number)
-
-    def scan_result(self, number: int) -> job.SideResult:
-        """The result of the side's original scan recipe."""
-        side, recipe = self.sides[number - 1], self.scan_recipes[number - 1]
-        if side.recipe == recipe:
-            return side
-        return read_result(self.folder, number, recipe)
 
 
 class Store:
@@ -207,27 +205,15 @@ class Store:
 
     def scans(self) -> list[Scan]:
         """Every scan in the store; a folder that cannot be read is skipped."""
-        return self._read_all()[0]
-
-    def _read_all(self) -> tuple[list[Scan], set[str]]:
-        """Return the readable scans and the names of folders in an older
-        layout, which prune removes."""
         found: list[Scan] = []
-        earlier: set[str] = set()
         for folder in self._folders():
             if folder.name.startswith(NEW_PREFIX):
                 continue
             try:
                 found.append(read(folder))
-            except OtherLayout as e:
-                if e.earlier:
-                    earlier.add(folder.name)
-                    log.debug("skipping an earlier layout, %s: %s", folder.name, e)
-                else:
-                    log.warning("cannot read the review of %s: %s", folder.name, e)
             except Exception as e:  # noqa: BLE001 - a damaged record is skipped, not fatal
                 log.warning("cannot read the review of %s: %s", folder.name, e)
-        return found, earlier
+        return found
 
     def hold(self, scan: Scan) -> Scan | None:
         """Keep scan in the store while it is reviewed, even after newer
@@ -282,6 +268,7 @@ class Store:
                 kept,
                 scan_recipes,
                 pages_in,
+                pages_in,
             )
             write(scan)
             folder = claim_folder(self.root, pdf.stem)
@@ -305,7 +292,7 @@ class Store:
         whose record cannot be read (a later version of the app may read
         it); what cannot be removed is logged and left. The PDFs are looked
         at outside the lock: a slow drive does not hold up hold."""
-        scans, earlier = self._read_all()
+        scans = self.scans()
         present = {scan.name for scan in scans if pdf_may_exist(scan.pdf)}
         with self._lock:
             kept = [scan for scan in scans if scan.name in present]
@@ -316,9 +303,8 @@ class Store:
                 try:
                     if folder.name.startswith(NEW_PREFIX):
                         doomed.append(folder)
-                    elif folder.name in earlier or (
-                        folder.name not in keep
-                        and any(scan.folder == folder for scan in scans)
+                    elif folder.name not in keep and any(
+                        scan.folder == folder for scan in scans
                     ):  # out of the store at once, under a name of its own
                         trash = Path(tempfile.mkdtemp(prefix=NEW_PREFIX, dir=self.root))
                         folder.rename(trash / folder.name)
@@ -351,10 +337,9 @@ class Store:
         """Rebuild scan's PDF and atomically replace the old one.
 
         recipes has one recipe per side, in order. in_pdf lists the side
-        numbers to include, in order; sides that come out blank are left
-        out. Pages already in the store are reused, pending ones are
-        awaited, and only missing ones are made. The record is updated
-        afterwards.
+        numbers to include, in order. Rebuild damaged entries before
+        replacing the PDF. If any selected side comes out blank, keep
+        the previous PDF. Update the record after the PDF is saved.
 
         Raises sane.ScanError, leaving the PDF unchanged, when the PDF was
         moved or deleted, no page would remain, or building fails. Raises
@@ -385,6 +370,8 @@ class Store:
     ) -> Path:
         if not in_pdf:
             raise sane.ScanError(LEFT_OUT_ERROR)
+        if len(recipes) != len(scan.sides):
+            raise sane.ScanError("The scan has changed. Reopen it for review.")
         pdf = checked_pdf(scan.pdf)
         try:
             gone = pdf is None or pdf.is_symlink() or not pdf.is_file()
@@ -396,26 +383,28 @@ class Store:
             raise sane.ScanError(
                 f"{scan.pdf.name} was moved or deleted from {scan.pdf.parent}"
             )
-        made = [
-            self.page(scan, number, recipe) for number, recipe in enumerate(recipes, 1)
-        ]
-        waiting = [future for future in made if not future.done()]
         try:
-            for waited, future in enumerate(waiting, 1):
+            pages_in = page_numbers(list(in_pdf), len(scan.sides))
+            selected = {n: self.page(scan, n, recipes[n - 1]) for n in pages_in}
+            sides = list(scan.sides)
+            for count, (number, future) in enumerate(selected.items(), 1):
                 if progress is not None:
-                    progress(waited, len(waiting))
-                future.result()
-            sides = tuple(future.result() for future in made)
-            pages_in = tuple(n for n in in_pdf if sides[n - 1].page is not None)
-            if not pages_in:
-                raise sane.ScanError(LEFT_OUT_ERROR)
+                    progress(count, len(selected))
+                made = future.result()
+                if made.page is None:
+                    if len(pages_in) == 1:
+                        raise sane.ScanError(LEFT_OUT_ERROR)
+                    raise sane.ScanError(
+                        f"Side {number} came out blank. The PDF is unchanged."
+                    )
+                sides[number - 1] = made
             job.make_pdf([sides[n - 1] for n in pages_in], pdf)
         except sane.ScanError:
             raise
         except Exception as e:
             raise sane.ScanError(job.describe(e)) from e
         try:
-            write(replace(scan, sides=sides, pages=pages_in))
+            write(replace(scan, sides=tuple(sides), pages=pages_in))
         except OSError as e:
             log.exception("the PDF is updated, but not its review")
             raise job.PdfSaved(
@@ -427,20 +416,12 @@ class Store:
     def page(self, scan: Scan, number: int, recipe: job.Recipe) -> Future:
         """Return a future for the side's page made by recipe.
 
-        The future resolves to a job.SideResult. It is already done when
-        the store has the page; otherwise it is the running job for it, or a
-        new job on the page thread. Cancelling a job before it starts
-        removes it, so a later request starts a new one. Jobs write only
-        into the scan's folder, so they fail if the scan is pruned; call it
-        only for held scans."""
+        The page thread checks the files and rebuilds damaged entries.
+        Concurrent requests share a future. Call only for held scans."""
         key = (scan.name, number, recipe.key)
         with self._making_lock:
-            if page_result_path(scan.folder, number, recipe).is_file():
-                done: Future = Future()
-                done.set_result(read_result(scan.folder, number, recipe))
-                return done
             making = self._making.get(key)
-            # A cancelled job whose callback has not run yet is replaced.
+            # A canceled job whose callback has not run yet is replaced.
             if making is not None and not making.cancelled():
                 return making
             making = self._pages.submit(self._make_page, scan, number, recipe)
@@ -456,13 +437,48 @@ class Store:
                 del self._making[key]
 
     def _make_page(self, scan: Scan, number: int, recipe: job.Recipe) -> job.SideResult:
-        """Rebuild the side from the raw scan using recipe's crop, paint and
-        tilt, as job.measure_sheet does, then store and record its page."""
-        with (
-            logs.for_scan(scan.pdf.stem),
-            logs.for_side(number),
-            logs.timed(log, f"making side {number}'s page as {recipe.options.mode}"),
+        with logs.for_scan(scan.pdf.stem), logs.for_side(number):
+            return self._load_page(scan, number, recipe)
+
+    def _load_page(self, scan: Scan, number: int, recipe: job.Recipe) -> job.SideResult:
+        check_files(scan.folder)
+        other = partner(number, len(scan.sides))
+        if scan.side_image(number).is_symlink() or (
+            other and scan.side_image(other).is_symlink()
         ):
+            raise ValueError("Linked scanner image")
+        saved = scan.sides[number - 1]
+        if saved.recipe == recipe and saved.page is not None:
+            try:
+                check_image(saved.page)
+            except (OSError, ValueError) as error:
+                log.warning("Cannot read the saved page: %s", error)
+            else:
+                if (
+                    recipe.legacy_backing is not None
+                    and recipe.options.automatic_language
+                    and recipe.told is None
+                ):
+                    with Image.open(saved.page) as image:
+                        side = pages.Detection(
+                            image.convert("RGB"), job.resolution(saved.page)
+                        )
+                    told = job.language_of(
+                        side, recipe.options, set(pages.installed_languages())
+                    )
+                    return replace(saved, recipe=replace(recipe, told=told))
+                return saved
+        if recipe.legacy_backing is not None:
+            with logs.timed(log, "measuring a legacy scan"):
+                recipe = self._measure_legacy(scan, number, recipe)
+        recipe = replace(recipe, processing=job.__version__)
+        try:
+            return read_result(scan.folder, number, recipe)
+        except FileNotFoundError:
+            pass
+        except (ValueError, KeyError, TypeError, OSError, RecursionError) as error:
+            log.warning("Rebuilding side %d: %s", number, error)
+        with logs.timed(log, f"making side {number}'s page as {recipe.options.mode}"):
             raw = scan.side_image(number)
             dpi = job.resolution(raw)
             side = job.levelled(
@@ -476,6 +492,32 @@ class Store:
             ) as work:
                 made = job.store_side(side, recipe, dpi, Path(work), number)
                 return record_side(scan.folder, made)
+
+    def _measure_legacy(
+        self, scan: Scan, number: int, recipe: job.Recipe
+    ) -> job.Recipe:
+        first = number - (number - 1) % job.SIDES_PER_SHEET
+        paths = [
+            scan.side_image(n)
+            for n in range(first, min(first + job.SIDES_PER_SHEET, len(scan.sides) + 1))
+        ]
+        installed = (
+            set(pages.installed_languages())
+            if scan.options.automatic_language
+            else set()
+        )
+        model = (
+            sane.Model(None, backing_beside=True)
+            if recipe.legacy_backing
+            else sane.MODELS["ScanSnap iX500"]
+        )
+        measured = job.measure_sheet(
+            paths, first, job.resolution(paths[0]), scan.options, installed, model
+        )
+        result = measured[number - first].recipe
+        return replace(
+            result, options=replace(recipe.options, language=result.options.language)
+        )
 
     def _rebuilt(
         self, scan: Scan, number: int, recipe: job.Recipe, raw: Path, dpi: int
@@ -504,14 +546,29 @@ class Store:
 
         Reads it from the store, or measures and stores it when the scan
         did not, for example for a Photo side changed to black and white."""
-        other_crop = scan.sides[other - 1].recipe.crop
+        partner_recipe = scan.sides[other - 1].recipe
+        other_crop = partner_recipe.crop
+        if (
+            partner_recipe.legacy_backing is not None
+            and scan.options.in_effect().straighten
+        ):
+            other_crop = sheet.find_crop(
+                cropped_side(scan.side_image(other), None),
+                dpi,
+                partner_recipe.legacy_backing,
+            )
         key = paint_key(crop, other_crop)
-        if paint_none_path(scan.folder, number, key).is_file():
+        marker = paint_none_path(scan.folder, number, key)
+        if not marker.is_symlink() and marker.is_file():
             return None
         kept = paint_path(scan.folder, number, key)
-        if kept.is_file():
-            with Image.open(kept) as image:
-                return showthrough.Paint(image.convert("RGBA"))
+        if not kept.is_symlink() and kept.is_file():
+            try:
+                with Image.open(kept) as image:
+                    if image.size == cropped.size:
+                        return showthrough.Paint(image.convert("RGBA"))
+            except OSError as error:
+                log.warning("Cannot read the correction for side %d: %s", number, error)
         with logs.timed(log, f"measuring side {number}'s show-through"):
             found = showthrough.find_paint(
                 cropped, cropped_side(scan.side_image(other), other_crop), dpi
@@ -597,15 +654,18 @@ def record_side(folder: Path, result: job.SideResult) -> job.SideResult:
     """Move result's page into PAGES under its recipe key, then write its
     thumbnail and result file.
 
-    The result file is written last, so its existence means the page is
-    complete. Blank sides also get a result file. Whether the side is in
+    The result file is written last, including for blank sides. Whether the side is in
     the PDF is stored in the record, not here."""
     recipe, number = result.recipe, result.number
     target = page_result_path(folder, number, recipe)
     page = None
     if result.page is not None:
         page = page_path(folder, number, recipe, result.page.suffix)
-        shutil.move(result.page, page)
+        # Never copy through an existing link, even across volumes.
+        with tempfile.TemporaryDirectory(dir=page.parent) as work:
+            staged = Path(work) / page.name
+            shutil.move(result.page, staged)
+            os.replace(staged, page)
         thumbnail(page, page_thumbnail_path(folder, number, recipe))
     files.replace_file(
         target,
@@ -628,40 +688,59 @@ def keep_paint(
     other: "sheet.Crop | None",
     paint: Path | None,
 ) -> None:
-    """Store a side's paint under its crop pair key, moving the file in.
-
-    When paint is None, write a marker meaning nothing showed through.
-    Existing files are never overwritten."""
+    """Save the correction or a marker if nothing showed through."""
     key = paint_key(crop, other)
-    if paint is None:
-        target = paint_none_path(folder, number, key)
-        if not target.is_file():
-            temporary = target.with_name(f"{NEW_PREFIX}{target.name}")
-            temporary.touch()
-            os.replace(temporary, target)
-        return
+    (folder / PAINT).mkdir(mode=files.PRIVATE_DIR, exist_ok=True)
+    marker = paint_none_path(folder, number, key)
     target = paint_path(folder, number, key)
-    if target.is_file():
-        paint.unlink()
-        return
-    temporary = target.with_name(f"{NEW_PREFIX}{target.name}")
-    shutil.move(paint, temporary)
-    os.replace(temporary, target)
+    if paint is None:
+        files.replace_file(marker, b"", files.PRIVATE_FILE)
+        target.unlink(missing_ok=True)
+    else:
+        files.replace_file(target, paint.read_bytes(), files.PRIVATE_FILE)
+        marker.unlink(missing_ok=True)
+
+
+def stored_page(
+    folder: Path, number: int, recipe: job.Recipe, mode: pages.Mode | None
+) -> Path | None:
+    if mode is None:
+        return None
+    suffix = pdf.page_suffix(mode)
+    if recipe.legacy_backing is not None:
+        path = folder / PAGES / f"{number:04d}{suffix}"
+    else:
+        path = page_path(folder, number, recipe, suffix)
+    if path.is_symlink():
+        raise ValueError(f"Linked page for side {number}")
+    return path
+
+
+def check_image(page: Path) -> None:
+    if page.is_symlink() or not page.is_file():
+        raise ValueError("Missing or unsafe page")
+    with Image.open(page) as image:
+        image.load()
 
 
 def read_result(folder: Path, number: int, recipe: job.Recipe) -> job.SideResult:
-    """Read the result written by record_side; raise OSError if missing."""
-    result = json.loads(page_result_path(folder, number, recipe).read_text())
-    page = None
-    if result["page"] is not None:
-        page = folder / PAGES / result["page"]
-    return job.SideResult(
-        number,
-        pages.Mode(result["mode"]) if result["mode"] else None,
-        str(result["method"]),
-        page,
-        recipe,
-    )
+    target = page_result_path(folder, number, recipe)
+    if target.is_symlink():
+        raise ValueError("Linked page result")
+    if target.exists() and not target.is_file():
+        raise ValueError("Invalid page result")
+    result = json.loads(target.read_text())
+    mode = pages.Mode(result["mode"]) if result["mode"] is not None else None
+    page = stored_page(folder, number, recipe, mode)
+    if result["page"] != (page.name if page else None):
+        raise ValueError("Unexpected page name")
+    if not isinstance(result["method"], str):
+        raise TypeError("Invalid page processing method")
+    if page:
+        check_image(page)
+    elif not recipe.options.remove_blank or result["method"] != job.BLANK:
+        raise ValueError("Unexpected blank page")
+    return job.SideResult(number, mode, result["method"], page, recipe)
 
 
 def thumbnail(source: Path, target: Path) -> None:
@@ -669,7 +748,10 @@ def thumbnail(source: Path, target: Path) -> None:
         image.draft("RGB", (THUMB_PIXELS, THUMB_PIXELS))  # JPEG: decode small
         small = image.convert("L" if image.mode in ("1", "L") else "RGB")
         small.thumbnail((THUMB_PIXELS, THUMB_PIXELS), Image.Resampling.BOX)
-        small.save(target)
+        with tempfile.TemporaryDirectory(dir=target.parent) as work:
+            staged = Path(work) / target.name
+            small.save(staged)
+            os.replace(staged, target)
 
 
 def claim_folder(root: Path, stem: str) -> Path:
@@ -709,6 +791,7 @@ def write(scan: Scan) -> None:
             for result, scan_recipe in zip(scan.sides, scan.scan_recipes)
         ],
         "pages": list(scan.pages),
+        "scan_pages": list(scan.scan_pages),
     }
     files.replace_file(
         scan.folder / RECORD, json.dumps(record, indent=1).encode(), files.PRIVATE_FILE
@@ -720,64 +803,107 @@ def side_record(result: job.SideResult, scan_recipe: job.Recipe) -> dict:
 
     The current recipe is stored only when it differs from scan_recipe;
     read() falls back to scan_recipe otherwise."""
-    entry = {"number": result.number, "scan_recipe": scan_recipe.record()}
+    entry = {
+        "number": result.number,
+        "scan_recipe": scan_recipe.record(),
+        "mode": result.mode,
+        "method": result.method,
+    }
     if result.recipe != scan_recipe:
         entry["recipe"] = result.recipe.record()
     return entry
 
 
-def read(folder: Path) -> Scan:
-    """Read the scan stored in folder.
-
-    Raises OSError, ValueError, KeyError, TypeError, RecursionError or
-    config.ConfigError when it cannot be read. ValueError includes
-    OtherLayout for an older layout or settings format, and records written
-    by a newer version."""
-    parts = ("", SIDES, PAGES, THUMBS, PAINT, RECORD)
-    if any((folder / part).is_symlink() for part in parts):
+def check_files(folder: Path) -> None:
+    if any(
+        (folder / part).is_symlink()
+        for part in ("", SIDES, PAGES, THUMBS, PAINT, RECORD)
+    ):
         raise ValueError(f"{folder.name} holds a link")
+
+
+def page_numbers(numbers: list, count: int) -> tuple[int, ...]:
+    if (
+        not isinstance(numbers, list)
+        or any(type(n) is not int or not 1 <= n <= count for n in numbers)
+        or len(set(numbers)) != len(numbers)
+    ):
+        raise ValueError("Invalid PDF page list")
+    return tuple(numbers)
+
+
+def read(folder: Path) -> Scan:
+    """Only complete, recognized records can be opened or pruned."""
+    check_files(folder)
+    where = str(folder / RECORD)
     record = json.loads((folder / RECORD).read_text())
     if not isinstance(record, dict):
         raise TypeError(f"{folder.name}: {RECORD} holds no record")
+    written = record.get(config.VERSION_KEY, 1)
+    if type(written) is int and written > config.FORMAT:
+        raise ValueError(f"{folder.name} was recorded by a later version")
+    options = config.scan_options(record["options"], written, where)
     layout = record.get("layout", 1)
-    if layout != LAYOUT:
-        raise OtherLayout(
-            f"{folder.name} was recorded in layout {layout}", layout < LAYOUT
-        )
+    if type(layout) is not int or layout not in (1, LAYOUT):
+        raise ValueError("Unknown review layout")
     made = float(record["made"])
     if not math.isfinite(made):
         raise ValueError(f"{folder.name} was stored at no time: {made}")
-    written = record.get(config.VERSION_KEY, 1)
-    if type(written) is int and written > config.FORMAT:
-        # made again here, its PDF would lose that version's settings: left
-        # for it (a record that cannot be read is never pruned)
-        raise ValueError(f"{folder.name} was recorded by a later version")
-    where = str(folder / RECORD)
-    options = config.scan_options(record["options"], written, where)
-    if written < config.FORMAT:
-        # Pages are keyed by recipes in the old options format, so upgraded
-        # recipes would not find them. Prune it like an older layout.
-        raise OtherLayout(
-            f"{folder.name} was recorded in settings format {written}", True
-        )
-    sides: list[job.SideResult] = []
-    scan_recipes: list[job.Recipe] = []
-    for entry in record["sides"]:
-        number = int(entry["number"])
-        scan_recipe = job.Recipe.from_record(entry["scan_recipe"], written, where)
-        recipe = (
-            job.Recipe.from_record(entry["recipe"], written, where)
-            if "recipe" in entry
-            else scan_recipe
-        )
-        sides.append(read_result(folder, number, recipe))
-        scan_recipes.append(scan_recipe)
+    path = checked_pdf(Path(record["pdf"]))
+    if path is None:
+        raise ValueError("Invalid PDF path")
+    entries = record["sides"]
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("Missing scan sides")
+    sides = []
+    originals = []
+    for number, entry in enumerate(entries, 1):
+        if type(entry["number"]) is not int or entry["number"] != number:
+            raise ValueError("Scan sides must be consecutive")
+        raw = side_image_path(folder, number)
+        if raw.is_symlink() or not raw.is_file():
+            raise ValueError(f"Missing or unsafe scan side {number}")
+        if side_thumbnail_path(folder, number).is_symlink():
+            raise ValueError("Linked thumbnail")
+        if layout == 1:
+            backing = False if written < 3 else record["model"]["backing_beside"]
+            original = job.Recipe(
+                None,
+                None,
+                None,
+                options,
+                None if options.automatic_language else options.language,
+                legacy_backing=backing,
+            )
+            choice = entry["choice"]
+            recipe = (
+                original
+                if choice in (None, "leave-out")
+                else original.stored_as(ScanMode(choice))
+            )
+        else:
+            original = job.Recipe.from_record(entry["scan_recipe"], written, where)
+            recipe = (
+                job.Recipe.from_record(entry["recipe"], written, where)
+                if "recipe" in entry
+                else original
+            )
+        mode = pages.Mode(entry["mode"]) if entry["mode"] is not None else None
+        page = stored_page(folder, number, recipe, mode)
+        if page_thumbnail_path(folder, number, recipe).is_symlink():
+            raise ValueError("Linked page thumbnail")
+        sides.append(job.SideResult(number, mode, entry["method"], page, recipe))
+        originals.append(original)
+    if layout == 1:
+        selected = tuple(s.number for s in sides if s.page)
+        initial = tuple(n for n in selected if entries[n - 1]["choice"] is None)
+    else:
+        selected = page_numbers(record["pages"], len(sides))
+        initial = page_numbers(record["scan_pages"], len(sides))
+    for number in selected:
+        page = sides[number - 1].page
+        if page is None or not page.is_file():
+            raise ValueError("A PDF page has no image")
     return Scan(
-        folder,
-        Path(record["pdf"]),
-        made,
-        options,
-        tuple(sides),
-        tuple(scan_recipes),
-        tuple(int(n) for n in record["pages"]),
+        folder, path, made, options, tuple(sides), tuple(originals), selected, initial
     )

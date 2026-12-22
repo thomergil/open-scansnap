@@ -21,7 +21,18 @@ from pathlib import Path
 from ocrmypdf.exceptions import ExitCodeException
 from PIL import Image
 
-from . import config, files, languages, logs, pages, pdf, sane, sheet, showthrough
+from . import (
+    __version__,
+    config,
+    files,
+    languages,
+    logs,
+    pages,
+    pdf,
+    sane,
+    sheet,
+    showthrough,
+)
 from .options import LANGUAGE_SEPARATOR, Options, ScanMode, ShowThrough
 
 OUTPUT_NAME = "scan_%Y-%m-%d_%H%M%S"
@@ -65,11 +76,13 @@ class Recipe:
     turn: int | None
     # The scan's settings with this side's mode, remove_blank and language.
     options: Options
-    # The language(s) detection told for this side, as job.language_of
-    # returns them; None when Automatic could not tell, and options.language
-    # is languages.FALLBACK. The PDF is read in the told ones
-    # (pdf_languages).
+    # Detected languages for PDF OCR. On failure, page preparation uses
+    # languages.FALLBACK and this side adds no language to the PDF.
     told: str | None
+    processing: str = field(default_factory=lambda: __version__)
+    # Layout 1 lacks crop measurements. The page thread uses iX500
+    # geometry for formats before 3.
+    legacy_backing: bool | None = None
 
     def record(self) -> dict:
         """Return the recipe as plain JSON values (read by from_record).
@@ -82,6 +95,8 @@ class Recipe:
             "turn": self.turn,
             "options": json.loads(json.dumps(asdict(self.options))),
             "told": self.told,
+            "processing": self.processing,
+            "legacy_backing": self.legacy_backing,
         }
 
     @classmethod
@@ -97,6 +112,8 @@ class Recipe:
             record["turn"],
             config.scan_options(record["options"], written, where),
             record["told"],
+            record["processing"],
+            record["legacy_backing"],
         )
 
     @property
@@ -109,7 +126,9 @@ class Recipe:
 
         A side given a mode in review is never dropped as blank."""
         return replace(
-            self, options=replace(self.options, mode=mode, remove_blank=False)
+            self,
+            processing=__version__,
+            options=replace(self.options, mode=mode, remove_blank=False),
         )
 
 
@@ -166,6 +185,11 @@ class SideResult:
     method: str  # how the mode was chosen, or BLANK
     page: Path | None  # None when blank
     recipe: Recipe
+
+    @property
+    def blank(self) -> bool:
+        # Layout 1 also has no image for a side the user omitted.
+        return self.page is None and self.method == BLANK
 
 
 @dataclass(frozen=True)
@@ -609,7 +633,7 @@ def store_side(
         number,
         page.mode,
         page.method,
-        pdf.save_page(page, pages_dir, f"{number:04d}"),
+        pdf.save_page(page, pages_dir, number),
         recipe,
     )
 

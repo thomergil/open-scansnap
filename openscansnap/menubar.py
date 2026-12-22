@@ -515,7 +515,7 @@ class MenuBar(NSObject):
         self.review_window = None  # opened after a scan, or from the menu
         latest = store.latest()
         self.reviewed = latest.name if latest else None  # the scan shown last
-        self.seen = Snapshot()  # counters already acted on
+        self.seen: Snapshot | None = None  # the snapshot shown; None before the first
         self.quit_state = QuitState.RUNNING
         self.quitting_since = 0.0  # time.monotonic() when quitting began
         # macOS asked to quit (applicationShouldTerminate_) and waits for
@@ -622,6 +622,7 @@ class MenuBar(NSObject):
         timer = NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats_(
             REFRESH_SECONDS, self, "refresh:", None, True
         )
+        timer.setTolerance_(REFRESH_SECONDS / 10)  # lets macOS group wake-ups
         NSRunLoop.currentRunLoop().addTimer_forMode_(
             timer, NSRunLoopCommonModes
         )  # also while the menu is open
@@ -748,7 +749,7 @@ class MenuBar(NSObject):
         snapshot = self.monitor.snapshot
         if self.quit_state == QuitState.FINISHING:
             self.finish_quitting(snapshot)
-        if self.quit_state != QuitState.RUNNING:
+        if self.quit_state != QuitState.RUNNING or snapshot == self.seen:
             return
         status, detail = describe(snapshot)
         self.status_line.setTitle_(status)
@@ -760,8 +761,9 @@ class MenuBar(NSObject):
         self.window_detail.setStringValue_(detail)
         self.window_button.setEnabled_(can_scan(snapshot))
         self.show_icon(icon_of(snapshot), busy=working(snapshot))
-        loaded = snapshot.paper_loads > self.seen.paper_loads
-        saved = snapshot.saved != self.seen.saved
+        seen = Snapshot() if self.seen is None else self.seen
+        loaded = snapshot.paper_loads > seen.paper_loads
+        saved = snapshot.saved != seen.saved
         self.seen = snapshot
         if loaded and self.settings.show_when_paper_loaded:
             self.show_window()
@@ -1160,7 +1162,7 @@ def main() -> None:
         alert(TEXT["cannot_start"], str(e))
         sys.exit(1)
     try:
-        configured = sane.configured()
+        configured = sane.configured() if sane.WIFI_CAPABLE else None
     except sane.ScanError:
         configured = None  # the menu says what is wrong with it
     if configured is not None:  # else the search for it asks

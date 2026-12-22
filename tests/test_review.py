@@ -129,22 +129,75 @@ class StoreTest(StoredScan):
         with Image.open(painted[".png"]) as image:
             self.assertEqual(image.getpixel((25, 25)), (0, 0, 0, 255))
 
-    def test_an_earlier_layout_is_pruned_without_a_warning(self):
-        earlier = {
-            "layout": "layout 1: a record from before recipes",
-            # Pages keyed by options in the previous settings format.
-            "version": "settings format 1, from 0.1",
-        }
-        for key, record_of in earlier.items():
-            with self.subTest(record_of):
-                kept = self.keep(f"scan_{key}")
-                record = kept.folder / review.RECORD
-                data = json.loads(record.read_text())
-                del data[key]
-                record.write_text(json.dumps(data))
-                with self.assertNoLogs("openscansnap.review", "WARNING"):
-                    self.store.prune()
-                self.assertFalse(kept.folder.exists())
+    def test_unrecognized_records_survive_pruning(self):
+        kept = self.keep()
+        record = kept.folder / review.RECORD
+        data = json.loads(record.read_text())
+        for invalid in (
+            {},
+            {"version": 999},
+            {k: v for k, v in data.items() if k != "layout"},
+            dict(data, pages=[2]),
+            dict(data, pages=[1, 1]),
+            dict(data, pages=[0]),
+            dict(data, pages=[3]),
+            dict(data, sides=data["sides"][::-1]),
+        ):
+            with self.subTest(keys=list(invalid), pages=invalid.get("pages")):
+                record.write_text(json.dumps(invalid))
+                self.assertIsNone(self.store.latest())
+                self.store.prune()
+                self.assertTrue(kept.side_image(1).is_file())
+
+    def legacy_scan(self, language="eng"):
+        kept = self.keep()
+        record = kept.folder / review.RECORD
+        data = json.loads(record.read_text())
+        del data["layout"], data["pages"]
+        data["options"]["language"] = language
+        data["version"] = 2
+        data["sides"] = [
+            {"number": s.number, "mode": s.mode, "method": s.method, "choice": None}
+            for s in kept.sides
+        ]
+        data["sides"][0]["choice"] = ScanMode.COLOR
+        data["sides"][1].update(choice="leave-out", method="left out")
+        kept.page(1).rename(kept.folder / review.PAGES / "0001.jpg")
+        shutil.rmtree(kept.folder / review.PAINT)
+        record.write_text(json.dumps(data))
+        return self.store.latest()
+
+    def test_legacy_automatic_recovers_ocr_language_without_replacing_the_page(self):
+        scan = self.legacy_scan("auto")
+        with (
+            mock.patch.object(job, "language_of", return_value="nld"),
+            mock.patch.object(pdf, "write", side_effect=write_pdf) as writer,
+        ):
+            self.store.make_pdf(scan, [s.recipe for s in scan.sides], [1])
+        self.assertEqual(writer.call_args.args[2].language, "nld")
+        saved = self.store.latest()
+        self.assertEqual(saved.page(1), scan.page(1))
+        self.assertEqual(saved.sides[0].recipe.told, "nld")
+
+    def test_legacy_ix500_record_opens_and_remakes(self):
+        scan = self.legacy_scan()
+        self.assertFalse(scan.sides[1].blank)
+        self.assertEqual(scan.scan_pages, ())
+        with mock.patch.object(job, "measure_sheet", side_effect=AssertionError):
+            self.assertEqual(
+                self.store.page(scan, 1, scan.sides[0].recipe).result(10), scan.sides[0]
+            )
+        with (
+            mock.patch.object(pdf, "write", side_effect=write_pdf),
+            mock.patch.object(job, "measure_sheet", wraps=job.measure_sheet) as measure,
+        ):
+            self.store.make_pdf(
+                scan,
+                [scan.scan_recipes[0].stored_as(ScanMode.GRAY), scan.scan_recipes[1]],
+                [1],
+            )
+        self.assertEqual(measure.call_args.args[-1], IX500)
+        self.assertEqual(self.store.latest().sides[0].mode, pages.Mode.GRAY)
 
     def test_only_the_latest_and_held_scans_stay(self):
         first = self.keep("scan_1")
@@ -398,6 +451,52 @@ class MakePdfTest(StoredScan):
             (after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns)
         )
 
+    def test_a_cached_blank_cannot_remove_a_saved_page(self):
+        kept = self.keep(sides=3)
+        meta = review.page_result_path(kept.folder, 1, kept.scan_recipes[0])
+        meta.write_text(json.dumps({"page": None, "mode": None, "method": job.BLANK}))
+        with mock.patch.object(pdf, "write", side_effect=write_pdf):
+            self.store.make_pdf(kept, kept.scan_recipes, [1, 2])
+        self.assertEqual(self.store.latest().pages, (1, 2))
+
+    def test_restoring_a_side_cannot_silently_drop_it_again(self):
+        scan = self.keep(sides=3)
+        with mock.patch.object(pdf, "write", side_effect=write_pdf):
+            self.store.make_pdf(scan, self.changed(scan, side_1=ScanMode.GRAY), [1, 2])
+            scan = self.store.latest()
+            self.store.make_pdf(scan, [s.recipe for s in scan.sides], [2])
+            scan = self.store.latest()
+            recipe = scan.recipe_for(1, scan.options.mode)
+            self.assertFalse(recipe.options.remove_blank)
+            self.store.make_pdf(scan, [recipe, *scan.scan_recipes[1:]], [1, 2])
+        self.assertEqual(self.store.latest().pages, (1, 2))
+
+    def test_original_mode_after_an_upgrade_uses_new_processing(self):
+        kept = self.keep()
+        with mock.patch.object(pdf, "write", side_effect=write_pdf):
+            self.store.make_pdf(kept, self.changed(kept, side_1=ScanMode.GRAY), [1])
+        again = self.store.latest()
+        with mock.patch.object(job, "__version__", "next"):
+            original = again.recipe_for(1, kept.options.mode)
+            self.assertNotEqual(original.key, kept.scan_recipes[0].key)
+            self.assertEqual(again.recipe_for(1, ScanMode.GRAY), again.sides[0].recipe)
+
+    def test_omitted_side_needs_no_cache_or_rebuild(self):
+        kept = self.keep(sides=3)
+        review.page_result_path(kept.folder, 1, kept.scan_recipes[0]).unlink()
+        kept.page(1).unlink()
+        with (
+            mock.patch.object(job, "store_side", side_effect=AssertionError),
+            mock.patch.object(pdf, "write", side_effect=write_pdf),
+        ):
+            self.store.make_pdf(kept, kept.scan_recipes, [2])
+        again = self.store.latest()
+        self.assertEqual(again.pages, (2,))
+        self.assertEqual(again.sides[0], kept.sides[0])
+        restored = again.recipe_for(1, again.options.mode)
+        made = self.store.page(again, 1, restored).result(10)
+        self.assertTrue(made.page.is_file())
+
     def test_an_update_makes_no_page_already_made_or_being_made(self):
         kept = self.keep(sides=3)
         recipes = self.changed(kept, side_2=ScanMode.GRAY, side_3=ScanMode.GRAY)
@@ -410,13 +509,13 @@ class MakePdfTest(StoredScan):
             self.store.make_pdf(kept, recipes, [1, 2, 3])
         self.assertEqual(stored.call_count, 2)  # Sides 2 and 3, once each.
 
-    def test_progress_counts_the_pages_waited_for(self):
+    def test_progress_counts_selected_pages(self):
         kept = self.keep(sides=3)
         recipes = self.changed(kept, side_2=ScanMode.GRAY, side_3=ScanMode.GRAY)
         told = []
         with mock.patch.object(pdf, "write", side_effect=write_pdf):
             self.store.make_pdf(kept, recipes, [1, 2, 3], lambda *n: told.append(n))
-        self.assertEqual(told, [(1, 2), (2, 2)])
+        self.assertEqual(told, [(1, 3), (2, 3), (3, 3)])
 
     def test_every_page_left_out_changes_nothing(self):
         kept = self.keep()
@@ -498,6 +597,72 @@ def write_pdf(pages, path, options):
 class PageTest(StoredScan):
     """Tests that the Store makes each page from its recipe exactly once."""
 
+    def test_cache_damage_is_repaired_on_the_worker(self):
+        kept = self.keep()
+        recipe = kept.scan_recipes[1].stored_as(ScanMode.GRAY)
+
+        def page():
+            return self.store.page(kept, 2, recipe).result(10).page
+
+        expected = page()
+        meta = review.page_result_path(kept.folder, 2, recipe)
+        other = kept.page(1)
+        original = other.read_bytes()
+        for kind in (
+            "json",
+            "missing",
+            "redirect",
+            "linked image",
+            "linked result",
+            "corrupt image",
+        ):
+            with self.subTest(kind=kind):
+                if kind == "json":
+                    meta.write_text("{")
+                elif kind == "missing":
+                    expected.unlink()
+                elif kind == "redirect":
+                    meta.write_text(
+                        json.dumps(dict(json.loads(meta.read_text()), page=str(other)))
+                    )
+                elif kind == "linked image":
+                    expected.unlink()
+                    expected.symlink_to(other)
+                elif kind == "linked result":
+                    link = self.tmp / "result.json"
+                    meta.rename(link)
+                    meta.symlink_to(link)
+                else:
+                    expected.write_bytes(b"damaged")
+                with mock.patch.object(job, "store_side", wraps=job.store_side) as made:
+                    self.assertEqual(page(), expected)
+                    made.assert_called_once()
+                self.assertFalse(meta.is_symlink())
+                self.assertFalse(expected.is_symlink())
+                self.assertEqual(other.read_bytes(), original)
+
+    def test_a_lost_raw_side_reports_rebuild_failure_through_the_future(self):
+        kept = self.keep()
+        recipe = kept.scan_recipes[1].stored_as(ScanMode.COLOR)
+        review.page_result_path(kept.folder, 2, recipe).write_text("{")
+        kept.side_image(2).unlink()
+        pending = self.store.page(kept, 2, recipe)
+        with self.assertRaises(OSError):
+            pending.result(10)
+
+    def test_new_processing_keeps_committed_pages_but_replaces_previews(self):
+        kept = self.keep()
+        recipe = kept.scan_recipes[0]
+        before = recipe.stored_as(ScanMode.GRAY)
+        paint = review.paint_key(None, None)
+        with mock.patch.object(job, "__version__", "next"):
+            again = review.read(kept.folder)
+            self.assertEqual(again.page(1), kept.page(1))
+            self.assertNotEqual(paint, review.paint_key(None, None))
+            self.assertNotEqual(
+                before.key, again.scan_recipes[0].stored_as(ScanMode.GRAY).key
+            )
+
     def test_a_page_is_made_once_however_often_it_is_asked_for(self):
         kept = self.keep()  # the second side was left out as blank
         recipe = kept.scan_recipes[1].stored_as(ScanMode.GRAY)
@@ -515,8 +680,7 @@ class PageTest(StoredScan):
             futures = list(askers.map(ask, range(asking)))
             results = {future.result(10) for future in futures}
             again = self.store.page(kept, 2, recipe)
-            self.assertTrue(again.done())  # Already stored; no new job.
-            results.add(again.result())
+            results.add(again.result(10))
         self.assertEqual(stored.call_count, 1)
         self.assertEqual(len(results), 1)
         (made,) = results

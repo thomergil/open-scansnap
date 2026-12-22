@@ -83,8 +83,7 @@ class SheetTurnsTest(unittest.TestCase):
 
 class RecipeRecordTest(unittest.TestCase):
     def test_a_recipe_round_trips_through_its_record(self):
-        paper = sheet.Paper(size=(100, 140), color=(250, 250, 250), offset=(2, 0))
-        crop = sheet.Crop(1.5, 240, (10, 20, 500, 700), paper)
+        crop = sheet.Crop(1.5, 240, (10, 20, 500, 700))
         recipe = job.Recipe(crop, 0.01, 90, config.default_options(), "nld+deu")
         again = job.Recipe.from_record(recipe.record(), config.FORMAT, "x")
         self.assertEqual(again, recipe)
@@ -120,6 +119,22 @@ class AssembleTest(unittest.TestCase):
             path = self.tmp / f"page{number:04d}.tif"
             image.save(path, dpi=(DPI, DPI))
             self.sides[number] = path
+
+    def test_s1500_keeps_print_below_letter_height(self):
+        image = Image.new("RGB", (2550, 3375), "white")
+        ImageDraw.Draw(image).rectangle((400, 3304, 2100, 3316), fill="black")
+        image.save(self.sides[1], dpi=(DPI, DPI))
+        options = replace(
+            config.default_options(),
+            language="eng",
+            remove_blank=False,
+            mode=ScanMode.COLOR,
+        )
+        result = job.assemble(
+            {1: self.sides[1]}, self.tmp, options, model=sane.MODELS["ScanSnap S1500"]
+        )
+        with Image.open(result.pages[0].page) as page:
+            self.assertLess(page.convert("L").getextrema()[0], 64)
 
     def assemble(self, **changes) -> list[tuple[float, float]]:
         """The PDF's page sizes, in inches."""

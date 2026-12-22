@@ -597,6 +597,14 @@ class ReviewWindowTest(Offscreen):
             (done.origin.x, done.size.width), (status.origin.x, status.size.width)
         )
 
+    def test_a_failed_reload_keeps_changes_and_reports_the_saved_pdf(self):
+        self.select(0)
+        self.choose(ScanMode.GRAY)
+        with mock.patch.object(self.store, "hold", return_value=None):
+            self.update(lambda scan, *_: scan.pdf)
+        self.assertIn("click Update PDF again", self.window.status.stringValue())
+        self.assertEqual(self.window.changes(), {1: "gray"})
+
     def test_a_pdf_saved_without_its_review_keeps_the_changes(self):
         self.select(0)
         self.choose(ScanMode.GRAY)

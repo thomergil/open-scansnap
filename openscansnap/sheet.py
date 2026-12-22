@@ -74,35 +74,12 @@ SIDES = ("top", "bottom", "left", "right")
 # With backing only beside the sheet, the scan starts and ends at the paper,
 # so these sides have no visible edge.
 NO_BACKING_SIDES = ("top", "bottom")
-# Standard paper sizes, portrait, in mm: ISO 216 A3-A6, US Letter and Legal.
-PAPER_SIZES_MM = {
-    "A3": (297.0, 420.0),
-    "A4": (210.0, 297.0),
-    "A5": (148.0, 210.0),
-    "A6": (105.0, 148.0),
-    "Letter": (215.9, 279.4),
-    "Legal": (215.9, 355.6),
-}
-# A cropped sheet within this fraction of a standard size in both dimensions
-# is snapped to that size (the same cutoff as holgerkrupp/Scan's
-# fitToStandardPaper). It covers the S1500's length-detection overrun of
-# 3.6 mm (1.3%) on a letter page.
-PAPER_SIZE_TOLERANCE = 0.025
 
 
 @dataclass(frozen=True)
 class Edge:
     position: float  # pixels from the scan's top (top, bottom) or left (left, right)
     tilt: float  # radians, counterclockwise
-
-
-@dataclass(frozen=True)
-class Paper:
-    """A standard paper size that a cropped sheet is snapped to."""
-
-    size: tuple[int, int]  # width and height in pixels
-    color: tuple[int, ...]  # paper color fills the gaps; one value per band
-    offset: tuple[int, int]  # where the cropped sheet is pasted
 
 
 @dataclass(frozen=True)
@@ -115,7 +92,6 @@ class Crop:
     angle: float  # sheet tilt in degrees; apply rotates by -angle
     fill: int  # backing level, used for corners uncovered by rotation
     box: tuple[int, int, int, int] | None  # left, top, right, bottom; None: no crop
-    paper: Paper | None  # None: not snapped to a standard paper size
 
     def record(self) -> dict:
         """Return the crop as JSON-compatible values."""
@@ -123,28 +99,15 @@ class Crop:
             "angle": self.angle,
             "fill": self.fill,
             "box": None if self.box is None else list(self.box),
-            "paper": None
-            if self.paper is None
-            else {
-                "size": list(self.paper.size),
-                "color": list(self.paper.color),
-                "offset": list(self.paper.offset),
-            },
         }
 
     @classmethod
     def from_record(cls, record: dict) -> "Crop":
         """Rebuild a crop from the output of record()."""
-        paper = record["paper"]
         return cls(
             record["angle"],
             record["fill"],
             None if record["box"] is None else tuple(record["box"]),
-            None
-            if paper is None
-            else Paper(
-                tuple(paper["size"]), tuple(paper["color"]), tuple(paper["offset"])
-            ),
         )
 
     def apply(self, image: Image.Image) -> Image.Image:
@@ -156,10 +119,6 @@ class Crop:
             )
         if self.box is not None:
             image = image.crop(self.box)
-        if self.paper is not None:
-            snapped = Image.new(image.mode, self.paper.size, self.paper.color)
-            snapped.paste(image, self.paper.offset)
-            image = snapped
         return image
 
 
@@ -167,18 +126,17 @@ def find_crop(image: Image.Image, dpi: int, backing_beside: bool = False) -> Cro
     """Measure the rotation and crop that isolate the sheet in a raw scan.
 
     Set backing_beside when the scanner shows backing only beside the sheet.
-    The top and bottom then cannot be cropped by backing, so the cropped
-    sheet is snapped to a standard paper size if it is close to one.
+    Keep the full length if the top and bottom edges are uncertain.
     """
     gray = _gray(image)
     edges = find_edges(gray, dpi, backing_beside)
     tilts = _tilts(edges)
-    angle, fill, turned = 0.0, 0, image
+    angle, fill = 0.0, 0
     if tilts:
         angle = float(np.degrees(np.median(tilts)))
         if angle:
             fill = round(_backing(gray, dpi, backing_beside)[0])
-            turned = Crop(angle, fill, None, None).apply(image)
+            turned = Crop(angle, fill, None).apply(image)
             gray = _gray(turned)
             log.debug("sheet: turned %.2f degrees; its edges again", angle)
             edges = find_edges(gray, dpi, backing_beside)
@@ -195,33 +153,7 @@ def find_crop(image: Image.Image, dpi: int, backing_beside: bool = False) -> Cro
     )
     log.debug("sheet: tilt %s, box %s", tilts, box)
     cropped = tuple(round(v) for v in box)
-    paper = None
-    if backing_beside:  # measure on the rotated, cropped sheet
-        paper = _paper(Crop(0.0, fill, cropped, None).apply(turned), dpi)
-    return Crop(angle, fill, cropped, paper)
-
-
-def _paper(sheet: Image.Image, dpi: int) -> Paper | None:
-    """Return the standard paper size within PAPER_SIZE_TOLERANCE of the
-    cropped sheet, or None if there is none.
-
-    The sheet is padded or trimmed at the bottom, because the scan starts at
-    the paper's leading edge, and evenly at the sides.
-    """
-    width, height = sheet.size
-    best = None
-    for name, size_mm in PAPER_SIZES_MM.items():
-        w, h = (round(mm / MM_PER_INCH * dpi) for mm in size_mm)
-        error = max(abs(width - w) / w, abs(height - h) / h)
-        if error <= PAPER_SIZE_TOLERANCE and (best is None or error < best[0]):
-            best = (error, name, w, h)
-    if best is None:
-        return None
-    _, name, w, h = best
-    log.debug("sheet: %d x %d px snapped to %s", width, height, name)
-    sample = np.asarray(sheet.reduce(8)).reshape(-1, len(sheet.getbands()))
-    color = tuple(int(v) for v in np.median(sample, axis=0))
-    return Paper(size=(w, h), color=color, offset=((w - width) // 2, 0))
+    return Crop(angle, fill, cropped)
 
 
 def turned_level(sheet: Image.Image, tilt: float, band: int) -> Image.Image:
@@ -280,7 +212,12 @@ def find_edges(
     if not paper.size:
         return dict.fromkeys(SIDES)
     half = (level + float(np.median(paper))) / 2
-    edges = {side: _edge(gray, side, half, threshold, dpi) for side in SIDES}
+    edges = {
+        side: None
+        if backing_beside and side in NO_BACKING_SIDES
+        else _edge(gray, side, half, threshold, dpi)
+        for side in SIDES
+    }
     height, width = gray.shape
     for near, far, across in (("left", "right", width), ("top", "bottom", height)):
         apart = _position(edges[far], float(across)) - _position(edges[near], 0.0)

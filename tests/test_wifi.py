@@ -412,6 +412,27 @@ class WifiTest(unittest.TestCase):
         self.addCleanup(stop)
         return watcher
 
+    def test_restart_reads_the_new_configuration_directory(self):
+        with (
+            FakeIX500(Scanner(HOSTID)),
+            mock.patch.object(sane, "CONFIG_DIR", self.config),
+        ):
+            with (
+                tempfile.TemporaryDirectory() as tmp,
+                mock.patch.object(sane, "CONFIG_DIR", Path(tmp) / "sane.d"),
+            ):
+                sane.write_config(None)
+                library = saneapi.Library()
+                try:
+                    library.devices()
+                finally:
+                    library.exit()
+            library = saneapi.Library()
+            try:
+                library.open(DEVICE).close()
+            finally:
+                library.exit()
+
     def test_sensors_are_read_through_libsane(self):
         scanner = Scanner(HOSTID, sheets=[(side(None), side(None))], presses=1)
         with FakeIX500(scanner), mock.patch.object(sane, "CONFIG_DIR", self.config):
@@ -461,7 +482,7 @@ class WifiTest(unittest.TestCase):
             FakeIX500(scanner),
             mock.patch.object(sane, "CONFIG_DIR", self.config),
         ):
-            library = saneapi.Library(config_dir=self.config)
+            library = saneapi.Library()
             try:
                 device = library.open(WIFI_DEVICE)
                 deadline = time.monotonic() + KEEP_ALIVE_WITHIN

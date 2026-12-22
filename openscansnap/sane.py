@@ -10,7 +10,7 @@ import os
 import plistlib
 import re
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from xml.parsers.expat import ExpatError
 
@@ -33,7 +33,8 @@ DEVICE_PREFIX = "fujitsu:wifi:"
 # support and opens its first scanner by the bare backend name. USB_LINES
 # hold the USB vendor and product IDs of the iX500 and the S1500/S1500M,
 # copied from SANE's fujitsu.conf.
-USB_DEVICE = BACKEND if bundle.USE_HOMEBREW_SANE else f"{BACKEND}:usb"
+WIFI_CAPABLE = bundle.wifi_capable()
+USB_DEVICE = f"{BACKEND}:usb" if WIFI_CAPABLE else BACKEND
 USB_LINES = ("usb 0x04c5 0x132b", "usb 0x04c5 0x11a2")
 # The configuration's lines, as write_config writes them. The "# scanner"
 # line holds the scanner's hardware address, for following it to a new IP
@@ -159,7 +160,20 @@ def write_config(scanner: Scanner | None) -> Path:
     """Write the SANE configuration for this Wi-Fi scanner (None: for a
     scanner on USB only), readable by the owner only, and return its
     file."""
-    files.private_dir(CONFIG_DIR)  # it holds the scanner's credentials
+    return _write_config(CONFIG_DIR, scanner)
+
+
+def environment() -> dict[str, str]:
+    """Stock SANE logs unknown options, including Wi-Fi passwords."""
+    directory = CONFIG_DIR
+    if not WIFI_CAPABLE:
+        directory = CONFIG_DIR.with_name("usb.d")
+        _write_config(directory, None)
+    return bundle.sane_environment(directory)
+
+
+def _write_config(directory: Path, scanner: Scanner | None) -> Path:
+    files.private_dir(directory)
     lines = list(USB_LINES)
     if scanner is not None:
         lines.append(f"option wifi-hostid 0x{scanner.hostid:016x}")
@@ -168,10 +182,10 @@ def write_config(scanner: Scanner | None) -> Path:
         if scanner.mac:
             lines.append(f"# scanner {scanner.mac}")
         lines.append(f"wifi {scanner.host}")
-    conf = CONFIG_DIR / f"{BACKEND}.conf"
+    conf = directory / f"{BACKEND}.conf"
     files.replace_file(conf, ("\n".join(lines) + "\n").encode(), files.PRIVATE_FILE)
     files.replace_file(
-        CONFIG_DIR / "dll.conf", f"{BACKEND}\n".encode(), files.PRIVATE_FILE
+        directory / "dll.conf", f"{BACKEND}\n".encode(), files.PRIVATE_FILE
     )
     return conf
 
@@ -243,10 +257,7 @@ class Model:
     # scanner-model option); None: it did not say
     name: str | None
     options: tuple[str, ...] = ()  # scanimage options
-    # Whether the scan shows the backing only beside the sheet, not before
-    # and after it: sheet.find_crop then measures the backing in the side
-    # columns and snaps the sheet to a standard paper size, since no edge
-    # marks its end.
+    # With backing only beside the paper, keep the full length.
     backing_beside: bool = False
 
     def __str__(self) -> str:
@@ -261,14 +272,10 @@ class Model:
 MODELS = {
     model.name: model
     for model in (
-        # S1500M over USB with Homebrew's SANE (2026-12-13): without auto
-        # length detection (--ald) it sends its full 876 mm for every
-        # sheet; with it, the image ends at the paper's lower edge
-        # (scanimage buffers images of unknown length). It has no overscan:
-        # with length detection its scan starts at the paper's leading edge
-        # and ends a few mm past the trailing one. The backend's own crop
-        # (--swcrop) is no substitute: on a letter page it cut 4.7 mm off
-        # the front's top and 25 mm off the back's bottom.
+        # S1500M over USB with Homebrew's SANE (2026-12-13): each scan
+        # spans 876 mm unless --ald enables automatic length detection.
+        # With --ald the scan starts on paper and ends a few mm past it.
+        # --swcrop cut 4.7 mm off a Letter front and 25 mm off the back.
         Model("ScanSnap S1500", ("--ald=yes",), backing_beside=True),
         # over Wi-Fi with this project's SANE: its scan shows the backing
         # before and after the sheet
@@ -285,7 +292,7 @@ def model_named(name: str | None, has_auto_length: bool) -> Model:
     without overscan."""
     known = MODELS.get(name)
     if known is not None:
-        return known
+        return known if has_auto_length else replace(known, options=())
     return Model(name, ("--ald=yes",) if has_auto_length else (), backing_beside=True)
 
 
@@ -317,7 +324,7 @@ def scan(out_dir: Path, target: Target) -> list[Path]:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         text=True,
-        env={**os.environ, **bundle.sane_environment(CONFIG_DIR)},
+        env={**os.environ, **environment()},
     )
     try:
         _, stderr = process.communicate()

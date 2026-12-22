@@ -205,6 +205,15 @@ class SheetTest(unittest.TestCase):
         self.assertLessEqual(abs(result.width - receipt), TOLERANCE_PX)
         self.assertGreaterEqual(result.height, height - past)
 
+    def test_print_at_both_ends_is_not_backing(self):
+        image = Image.new("RGB", LETTER, (BACKING,) * 3)
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((100, 0, 2400, LETTER[1] - 1), fill="black")
+        draw.rectangle((100, 120, 2400, LETTER[1] - 121), fill="white")
+        edges = sheet.find_edges(sheet._gray(image), DPI, backing_beside=True)
+        self.assertIsNone(edges["top"])
+        self.assertIsNone(edges["bottom"])
+
     def test_edges_closer_than_any_sheet_are_not_cropped_to(self):
         # Green card stock on the S1500, darker than its backing: only a
         # bright stripe on the card reads as paper (2026-12-15).
@@ -219,26 +228,6 @@ class SheetTest(unittest.TestCase):
         image = Image.fromarray(np.clip(gray, 0, 255).astype(np.uint8)).convert("RGB")
         result = sheet.find_crop(image, DPI, backing_beside=True).apply(image)
         self.assertGreaterEqual(result.width, card)
-
-    def test_a_sheet_near_a_standard_size_is_snapped_to_it(self):
-        # A letter page as the S1500 sends it: from the leading edge to 3.6 mm
-        # past the trailing edge, with a shadow line at the paper's end.
-        overrun = round(3.6 / 25.4 * DPI)
-        image = Image.new("RGB", (LETTER[0], LETTER[1] + overrun), (PAPER,) * 3)
-        draw = ImageDraw.Draw(image)
-        draw.rectangle((300, 0, 2200, 30), fill=(INK,) * 3)
-        draw.rectangle((0, LETTER[1], LETTER[0], LETTER[1] + 4), fill=(SHADOW,) * 3)
-        crop = sheet.find_crop(image, DPI, backing_beside=True)
-        snapped = crop.apply(image)
-        self.assertEqual(snapped.size, LETTER)
-        self.assertEqual(snapped.getpixel((1000, 10)), (INK,) * 3)
-        gray = np.asarray(snapped.convert("L"))
-        self.assertGreater(gray[-6:].min(), SHADOW)  # Shadow line trimmed.
-
-    def test_a_sheet_of_no_standard_size_is_left_as_it_is(self):
-        receipt = Image.new("RGB", (945, 5500), (PAPER,) * 3)
-        crop = sheet.find_crop(receipt, DPI, backing_beside=True)
-        self.assertEqual(crop.apply(receipt).size, receipt.size)
 
     def test_scan_without_backing_is_left_whole(self):
         # nothing to tell paper from: keep everything rather than cut

@@ -513,16 +513,15 @@ class ReviewWindow(NSObject):
 
     @objc.python_method
     def result(self, side: job.SideResult) -> str:
-        """Describe how the side is stored. A side not in the PDF was left
-        out by the user if it has a page, otherwise as blank."""
+        """Describe the storage mode or the reason for omission."""
         if side.number in self.scan.pages:
             return STORED[side.mode]
-        return TEXT["blank"] if side.page is None else TEXT["by_choice"]
+        return TEXT["blank"] if side.blank else TEXT["by_choice"]
 
     @objc.python_method
     def left_out_heading(self, side: job.SideResult) -> str:
         """Why the side is not in the PDF, as the preview's heading says it."""
-        if side.page is None:
+        if side.blank:
             return TEXT["blank_heading"]
         return TEXT["by_choice_heading"]
 
@@ -546,7 +545,7 @@ class ReviewWindow(NSObject):
         LEAVE_OUT if left out by the user, or OUT if left out as blank."""
         if side.number in self.in_pdf:
             return str(self.recipes[side.number - 1].options.mode)
-        return OUT if side.page is None else str(LEAVE_OUT)
+        return OUT if side.blank else str(LEAVE_OUT)
 
     @objc.python_method
     def show_selection(self) -> None:
@@ -697,12 +696,7 @@ class ReviewWindow(NSObject):
             if number in self.in_pdf:
                 self.in_pdf.remove(number)
         else:
-            mode, scan_recipe = ScanMode(value), self.scan.scan_recipes[number - 1]
-            own = (
-                mode == scan_recipe.options.mode
-                and self.scan.scan_result(number).page is not None
-            )
-            recipe = scan_recipe if own else scan_recipe.stored_as(mode)
+            recipe = self.scan.recipe_for(number, ScanMode(value))
             if number not in self.in_pdf:
                 bisect.insort(self.in_pdf, number)
         if recipe != self.recipes[number - 1]:
@@ -784,7 +778,9 @@ class ReviewWindow(NSObject):
                 TEXT["failed"].format(error=job.describe(error))
             )
             return
-        self.load(self.scan)  # as stored now, the same pages selected
+        if not self.load(self.scan):
+            self.status.setStringValue_(TEXT["behind"])
+            return
         self.status.setStringValue_(TEXT["updated"].format(name=done.result().name))
 
     @objc.python_method
