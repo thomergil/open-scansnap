@@ -9,6 +9,7 @@ import logging
 import os
 import plistlib
 import re
+import signal
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -57,9 +58,10 @@ SCAN_OPTIONS = [
 ]
 HOSTID_MAX = 2**64 - 1
 PASSWORD_MAX = 16  # characters; the backend's VENS_PASSWORD_MAX
-# scanimage cancels the scan on Ctrl-C (SIGINT reaches it too), ends the
-# job and releases the scanner; this long is allowed for that
+# scanimage cancels the scan on SIGINT, ends the job and releases the
+# scanner; this long is allowed for that
 CANCEL_WAIT = 10  # seconds
+CANCELLED = "Cancelled"
 # scanimage's messages (sane_strstatus) for the failures a user can fix
 BUSY = "Device busy"
 REFUSED = "Access to resource has been denied"
@@ -227,7 +229,8 @@ def ensure_config() -> None:
 def scan(out_dir: Path, device_name: str) -> list[Path]:
     """Scan every sheet in the feeder of the scanner device_name (SANE's
     name) into out_dir; return the page files in order. Raises ScanStopped,
-    with the complete sides, if scanning fails after some sides."""
+    with the complete sides, if scanning fails or is cancelled (Ctrl-C)
+    after some sides."""
     if not SCANIMAGE.exists():
         raise ScanError(
             f"{SCANIMAGE} not found; build SANE first (see docs/DEVELOPMENT.md)"
@@ -244,16 +247,16 @@ def scan(out_dir: Path, device_name: str) -> list[Path]:
         stderr=subprocess.PIPE,
         text=True,
         env={**os.environ, **bundle.sane_environment(CONFIG_DIR)},
+        process_group=0,  # a terminal's Ctrl-C reaches only cancel's
     )
     try:
         _, stderr = process.communicate()
     except KeyboardInterrupt:
-        try:
-            process.communicate(timeout=CANCEL_WAIT)  # keeps draining stderr
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-        raise
+        cancel(process)
+        pages = sorted(out_dir.glob("page*.tif"))
+        if not pages:
+            raise
+        raise ScanStopped(CANCELLED, pages) from None
     # scanimage renames a side to its page name only once it is complete
     pages = sorted(out_dir.glob("page*.tif"))
     log.info("scanimage exit status %d, %d sides", process.returncode, len(pages))
@@ -280,3 +283,15 @@ def scan(out_dir: Path, device_name: str) -> list[Path]:
     if pages:
         raise ScanStopped(message, pages)
     raise ScanError(message)
+
+
+def cancel(process: subprocess.Popen) -> None:
+    """Stop scanimage as Ctrl-C does, once: a second SIGINT makes it abort
+    before it ends the job. Killed if it takes longer than CANCEL_WAIT, or on
+    another Ctrl-C here."""
+    process.send_signal(signal.SIGINT)
+    try:
+        process.communicate(timeout=CANCEL_WAIT)  # keeps draining stderr
+    except (subprocess.TimeoutExpired, KeyboardInterrupt):
+        process.kill()
+        process.wait()

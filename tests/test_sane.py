@@ -1,10 +1,17 @@
 """SANE configuration written for the Wi-Fi scanner, and the scan command's
 checks before it scans."""
 
+import os
 import plistlib
+import shutil
+import signal
 import stat
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
@@ -12,6 +19,41 @@ from unittest import mock
 from openscansnap import config, files, job, sane
 
 HOST, HOSTID = "192.168.1.20", 0x1122334455667788
+
+# scanimage as far as a cancel goes: one side complete, the next one
+# scanning until SIGINT; then cancelling it a while, when a second SIGINT
+# would arrive. Each SIGINT is a line in $SIGNALS.
+FAKE_SCANIMAGE = """
+import os, signal, sys, time
+from pathlib import Path
+
+def told(_signum, _frame):
+    with open(os.environ["SIGNALS"], "a") as signals:
+        print("SIGINT", file=signals)
+
+signal.signal(signal.SIGINT, told)
+pattern = sys.argv[-1].removeprefix("--batch=")
+Path(pattern % 1).touch()
+Path(os.environ["READY"]).touch()
+while not Path(os.environ["SIGNALS"]).read_text():
+    time.sleep(0.05)
+time.sleep(0.5)
+sys.exit(1)
+"""
+# The command line's scan, as far as sane.scan goes: what it keeps
+SCANNING = """
+import signal, sys
+from pathlib import Path
+from unittest import mock
+from openscansnap import sane
+signal.signal(signal.SIGINT, signal.default_int_handler)
+with mock.patch.object(sane, "SCANIMAGE", Path(sys.argv[1])):
+    try:
+        sane.scan(Path(sys.argv[2]), "fake")
+    except sane.ScanStopped as e:
+        print(e, *[page.name for page in e.pages])
+"""
+START_WAIT = 10  # seconds
 
 
 class ScannerTest(unittest.TestCase):
@@ -197,6 +239,40 @@ class ScannerTest(unittest.TestCase):
 
 
 class ScanCommandTest(unittest.TestCase):
+    def cancel(self, send: Callable[[int, int], None]) -> tuple[list[str], list[str]]:
+        """Scan with FAKE_SCANIMAGE, send the scan Ctrl-C once its first side
+        is complete: the SIGINTs scanimage got, and what the scan said."""
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        scanimage, signals, ready = tmp / "scanimage", tmp / "signals", tmp / "ready"
+        scanimage.write_text(f"#!{sys.executable}\n{FAKE_SCANIMAGE}")
+        scanimage.chmod(0o755)
+        signals.touch()
+        scanning = subprocess.Popen(
+            [sys.executable, "-c", SCANNING, str(scanimage), str(tmp)],
+            env={**os.environ, "SIGNALS": str(signals), "READY": str(ready)},
+            stdout=subprocess.PIPE,
+            text=True,
+            process_group=0,  # its own, as a terminal gives it
+        )
+        started = time.monotonic()
+        while not ready.exists():
+            self.assertLess(time.monotonic() - started, START_WAIT)
+            time.sleep(0.05)
+        send(scanning.pid, signal.SIGINT)
+        said, _ = scanning.communicate(timeout=sane.CANCEL_WAIT + START_WAIT)
+        return signals.read_text().split(), said.split()
+
+    def test_ctrl_c_cancels_scanimage_once_and_keeps_the_complete_sides(self):
+        for sent, send in (
+            ("to the command line alone", os.kill),
+            ("to its terminal's process group", os.killpg),
+        ):
+            with self.subTest(sent):
+                told, said = self.cancel(send)
+                self.assertEqual(told, ["SIGINT"])
+                self.assertEqual(said, [sane.CANCELLED, "page0001.tif"])
+
     def test_missing_language_is_reported_before_any_paper_moves(self):
         with (
             tempfile.TemporaryDirectory() as tmp,

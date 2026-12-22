@@ -603,5 +603,6 @@ def tesseract(ink: np.ndarray, dpi: int, *args: str) -> str:
             text=True,
             check=True,
             env={**os.environ, "OMP_THREAD_LIMIT": "1"},  # callers run several at once
+            process_group=0,  # the app finishes its PDFs after a terminal's Ctrl-C
         )
     return result.stdout
