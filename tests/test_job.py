@@ -98,6 +98,22 @@ class AssembleTest(unittest.TestCase):
             image.save(path, dpi=(DPI, DPI))
             self.sides[number] = path
 
+    def test_s1500_keeps_print_below_letter_height(self):
+        image = Image.new("RGB", (2550, 3375), "white")
+        ImageDraw.Draw(image).rectangle((400, 3304, 2100, 3316), fill="black")
+        image.save(self.sides[1], dpi=(DPI, DPI))
+        options = replace(
+            config.default_options(),
+            language="eng",
+            remove_blank=False,
+            mode=ScanMode.COLOR,
+        )
+        result = job.assemble(
+            {1: self.sides[1]}, self.tmp, options, model=sane.MODELS["ScanSnap S1500"]
+        )
+        with Image.open(result.pages[0]) as page:
+            self.assertLess(page.convert("L").getextrema()[0], 64)
+
     def assemble(self, **changes) -> list[tuple[float, float]]:
         """The PDF's page sizes, in inches."""
         pages_dir = self.tmp / "pages"

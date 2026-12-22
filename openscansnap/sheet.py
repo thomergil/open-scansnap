@@ -74,20 +74,6 @@ SIDES = ("top", "bottom", "left", "right")
 # With backing only beside the sheet, the scan starts and ends at the paper,
 # so these sides have no visible edge.
 NO_BACKING_SIDES = ("top", "bottom")
-# Standard paper sizes, portrait, in mm: ISO 216 A3-A6, US Letter and Legal.
-PAPER_SIZES_MM = {
-    "A3": (297.0, 420.0),
-    "A4": (210.0, 297.0),
-    "A5": (148.0, 210.0),
-    "A6": (105.0, 148.0),
-    "Letter": (215.9, 279.4),
-    "Legal": (215.9, 355.6),
-}
-# A cropped sheet within this fraction of a standard size in both dimensions
-# is snapped to that size (the same cutoff as holgerkrupp/Scan's
-# fitToStandardPaper). It covers the S1500's length-detection overrun of
-# 3.6 mm (1.3%) on a letter page.
-PAPER_SIZE_TOLERANCE = 0.025
 
 
 @dataclass(frozen=True)
@@ -129,29 +115,6 @@ def straighten_and_crop(
     )
     log.debug("sheet: tilt %s, box %s", tilts, box)
     return image.crop(tuple(round(v) for v in box))
-
-
-def snapped_to_paper(sheet: Image.Image, dpi: int) -> Image.Image:
-    """sheet (a side cropped to its paper) at the standard paper size it is
-    within PAPER_SIZE_TOLERANCE of, trimmed or padded with its paper's color
-    at the bottom (the scan starts at the paper's leading edge) and evenly at
-    the sides; unchanged when it is no standard size."""
-    width, height = sheet.size
-    best = None
-    for name, size_mm in PAPER_SIZES_MM.items():
-        w, h = (round(mm / MM_PER_INCH * dpi) for mm in size_mm)
-        error = max(abs(width - w) / w, abs(height - h) / h)
-        if error <= PAPER_SIZE_TOLERANCE and (best is None or error < best[0]):
-            best = (error, name, w, h)
-    if best is None:
-        return sheet
-    _, name, w, h = best
-    log.debug("sheet: %d x %d px snapped to %s", width, height, name)
-    sample = np.asarray(sheet.reduce(8)).reshape(-1, len(sheet.getbands()))
-    paper = tuple(int(v) for v in np.median(sample, axis=0))
-    snapped = Image.new(sheet.mode, (w, h), paper)
-    snapped.paste(sheet, ((w - width) // 2, 0))
-    return snapped
 
 
 def turned_level(sheet: Image.Image, tilt: float, band: int) -> Image.Image:

@@ -303,6 +303,18 @@ class StoreTest(StoredScan):
 
 
 class RemakeTest(StoredScan):
+    def test_remake_a_format_two_scan_without_a_model(self):
+        path = self.keep().folder / review.RECORD
+        data = json.loads(path.read_text())
+        del data["model"]
+        data["version"] = 2
+        path.write_text(json.dumps(data))
+        kept = self.store.latest()
+        self.assertEqual(kept.model, IX500)
+        with mock.patch.object(job, "write_pdf", side_effect=write_pdf):
+            self.store.remake(kept, {2: ScanMode.COLOR})
+        self.assertGreater(json.loads(path.read_text())["version"], 2)
+
     def test_the_pdf_is_made_again_as_chosen(self):
         kept = self.keep()
         kept.pdf.chmod(0o640)  # the user's own permissions (not a new file's): kept

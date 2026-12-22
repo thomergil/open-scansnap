@@ -81,6 +81,8 @@ class Device(Protocol):
 
     name: str  # SANE's device name
 
+    def settable(self, name: str) -> bool: ...
+
     def has(self, name: str) -> bool: ...
 
     def read_text(self, name: str) -> str: ...
@@ -110,13 +112,17 @@ class Connector:
         self._started_with = None  # the Wi-Fi configuration libsane read
 
     def __call__(self) -> saneapi.Device:
-        scanner.ensure_config()  # one that finds a scanner on USB, at least
-        configured = sane.configured()
+        configured = None
+        if sane.WIFI_CAPABLE:
+            scanner.ensure_config()
+            configured = sane.configured()
         try:
             return self._started(configured).open(sane.USB_DEVICE)
         except saneapi.SaneError as e:
             if e.status != saneapi.INVAL:  # the backend's "no scanner on USB"
                 raise  # a scanner on USB, that cannot be used now
+        if not sane.WIFI_CAPABLE:
+            raise sane.ScanError("Connect the scanner by USB and turn it on")
         if configured is None:
             configured = scanner.set_up(replacing=False)
         elif configured.mac is None:  # set up by address: learn it, to follow it
@@ -359,7 +365,7 @@ def model_of(device: Device) -> sane.Model:
             name = device.listed_model()
     except saneapi.SaneError as e:
         log.info("cannot read the scanner's model: %s", e)
-    return sane.model_named(name, device.has("ald"))
+    return sane.model_named(name, device.settable("ald"))
 
 
 def via_of(device_name: str) -> Via:

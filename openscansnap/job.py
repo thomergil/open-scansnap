@@ -311,8 +311,6 @@ def assemble(
                 image = image.convert("RGB")
                 if options.straighten:
                     image = sheet.straighten_and_crop(image, dpi, model.backing_beside)
-                    if model.backing_beside:  # no backing after the sheet to crop by
-                        image = sheet.snapped_to_paper(image, dpi)
                 images.append(image)
         # each side cleaned of the other's show-through, when the scan may
         # remove it on some page: both sides as the paper has them

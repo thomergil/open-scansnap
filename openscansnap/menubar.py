@@ -1160,7 +1160,7 @@ def main() -> None:
         alert(TEXT["cannot_start"], str(e))
         sys.exit(1)
     try:
-        configured = sane.configured()
+        configured = sane.configured() if sane.WIFI_CAPABLE else None
     except sane.ScanError:
         configured = None  # the menu says what is wrong with it
     if configured is not None:  # else the search for it asks

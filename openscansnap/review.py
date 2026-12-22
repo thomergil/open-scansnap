@@ -552,7 +552,9 @@ def read(folder: Path) -> Scan:
             )
             for side in record["sides"]
         ),
-        sane.Model(
+        sane.MODELS["ScanSnap iX500"]
+        if written < 3
+        else sane.Model(
             record["model"]["name"],
             tuple(record["model"]["options"]),
             record["model"]["backing_beside"],

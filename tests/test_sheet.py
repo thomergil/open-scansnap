@@ -221,24 +221,6 @@ class SheetTest(unittest.TestCase):
         result = sheet.straighten_and_crop(image, DPI, backing_beside=True)
         self.assertGreaterEqual(result.width, card)
 
-    def test_a_sheet_near_a_standard_size_is_snapped_to_it(self):
-        # A letter page as the S1500 sends it: from the leading edge to 3.6 mm
-        # past the trailing edge, with a shadow line at the paper's end.
-        overrun = round(3.6 / 25.4 * DPI)
-        image = Image.new("RGB", (LETTER[0], LETTER[1] + overrun), (PAPER,) * 3)
-        draw = ImageDraw.Draw(image)
-        draw.rectangle((300, 0, 2200, 30), fill=(INK,) * 3)
-        draw.rectangle((0, LETTER[1], LETTER[0], LETTER[1] + 4), fill=(SHADOW,) * 3)
-        snapped = sheet.snapped_to_paper(image, DPI)
-        self.assertEqual(snapped.size, LETTER)
-        self.assertEqual(snapped.getpixel((1000, 10)), (INK,) * 3)
-        gray = np.asarray(snapped.convert("L"))
-        self.assertGreater(gray[-6:].min(), SHADOW)  # Shadow line trimmed.
-
-    def test_a_sheet_of_no_standard_size_is_left_as_it_is(self):
-        receipt = Image.new("RGB", (945, 5500), (PAPER,) * 3)
-        self.assertEqual(sheet.snapped_to_paper(receipt, DPI).size, receipt.size)
-
     def test_scan_without_backing_is_left_whole(self):
         # nothing to tell paper from: keep everything rather than cut
         blank = Image.new("RGB", LETTER, (PAPER,) * 3)
