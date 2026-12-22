@@ -6,6 +6,7 @@ Tesseract (tesseract/, its libraries with the app's others) beside the
 Python code, in the same layout.
 """
 
+import _ctypes
 import ctypes.util
 import os
 import sys
@@ -15,7 +16,14 @@ from pathlib import Path
 FROZEN = getattr(sys, "frozen", False)
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parent.parent
 HOMEBREW = Path("/opt/homebrew/opt")
-SANE_PREFIX = ROOT / "sane-prefix"
+# A checkout without its own SANE build (sane-backends/ is not published)
+# uses Homebrew's sane-backends. Its fujitsu backend supports ScanSnaps on
+# USB but not Wi-Fi.
+HOMEBREW_SANE = HOMEBREW / "sane-backends"
+USE_HOMEBREW_SANE = (
+    not FROZEN and not (ROOT / "sane-prefix").exists() and HOMEBREW_SANE.exists()
+)
+SANE_PREFIX = HOMEBREW_SANE if USE_HOMEBREW_SANE else ROOT / "sane-prefix"
 SCANIMAGE = SANE_PREFIX / "bin" / "scanimage"
 LIBSANE = (
     SANE_PREFIX
@@ -46,6 +54,23 @@ def leptonica() -> Path | None:
     if found:
         return Path(found)
     return HOMEBREW_LEPTONICA if HOMEBREW_LEPTONICA.exists() else None
+
+
+def wifi_capable() -> bool:
+    """Only the patched Fujitsu backend exports the Wi-Fi transport."""
+    name = (
+        "libsane-fujitsu.1.so" if sys.platform == "darwin" else "libsane-fujitsu.so.1"
+    )
+    # A CDLL reference keeps the backend loaded across sane_exit. It then
+    # reuses the first configuration directory when libsane starts again.
+    try:
+        handle = _ctypes.dlopen(str(SANE_BACKENDS / name))
+        try:
+            return bool(_ctypes.dlsym(handle, "sanei_fujitsu_vens_open"))
+        finally:
+            _ctypes.dlclose(handle)
+    except OSError:
+        return False
 
 
 def sane_environment(config_dir: Path) -> dict[str, str]:

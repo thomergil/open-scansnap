@@ -27,7 +27,7 @@ FILE_MODE = 0o644
 # The settings file's format: VERSION_KEY in the file says which wrote it;
 # a file without it is format 1 (Open ScanSnap 0.1.0 and 0.1.1). Each format
 # up to FORMAT has its upgrade from the one before (_UPGRADES).
-FORMAT = 2
+FORMAT = 3
 VERSION_KEY = "version"
 _LOCK = threading.Lock()  # load and save read, and may write, the one file
 
@@ -212,7 +212,8 @@ def _show_through_on_some_pages(user: dict) -> None:
         ).value
 
 
-_UPGRADES = {2: _show_through_on_some_pages}  # by the format each makes
+# Format 3 records scanner geometry for review. Settings stay the same.
+_UPGRADES = {2: _show_through_on_some_pages, 3: lambda user: None}
 
 
 def _usable(user: dict, where: Path | str) -> dict:

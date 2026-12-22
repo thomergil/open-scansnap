@@ -22,10 +22,12 @@ from PIL import Image, ImageDraw, ImageFont
 from test_pages import LETTER, text_page
 
 from openscansnap import __main__ as cli
-from openscansnap import config, job, monitor, pages, sane, saneapi
+from openscansnap import bundle, config, job, monitor, pages, sane, saneapi
 
 HOSTID = 0x1122334455667788
+IX500 = sane.MODELS["ScanSnap iX500"]
 WIFI_DEVICE = sane.DEVICE_PREFIX + fake_ix500.HOST
+WIFI = sane.Target(WIFI_DEVICE, IX500)
 KEEP_ALIVE_WITHIN = 12  # seconds: the backend's VENS_KEEPALIVE_SECONDS, and some
 DEVICE = sane.DEVICE_PREFIX + fake_ix500.HOST
 BACKING = (232, 232, 232)  # the scanner's gray backing around the sheet
@@ -63,7 +65,10 @@ def color_of(path: Path) -> str:
     return "red" if r > b else "blue"
 
 
-@unittest.skipUnless(sane.SCANIMAGE.exists(), "needs SANE built into sane-prefix/")
+@unittest.skipUnless(
+    bundle.wifi_capable() and sane.SCANIMAGE.exists(),
+    "needs SANE built with Wi-Fi support into sane-prefix/",
+)
 class WifiTest(unittest.TestCase):
     def setUp(self):
         # no USB lines: the tests must not find a real scanner on USB
@@ -112,7 +117,7 @@ class WifiTest(unittest.TestCase):
             mock.patch.object(sane, "CONFIG_DIR", self.config),
             tempfile.TemporaryDirectory() as work,
         ):
-            return sane.scan(Path(work), WIFI_DEVICE)
+            return sane.scan(Path(work), WIFI)
 
     def listed(self, scanner: Scanner) -> bool:
         with FakeIX500(scanner):
@@ -154,7 +159,7 @@ class WifiTest(unittest.TestCase):
             tempfile.TemporaryDirectory() as work,
             self.assertRaisesRegex(sane.ScanError, "Error during device I/O"),
         ):
-            sane.scan(Path(work), WIFI_DEVICE)  # no scanner answers
+            sane.scan(Path(work), WIFI)  # no scanner answers
 
     def test_reply_longer_than_asked_is_rejected(self):
         scanner = Scanner(HOSTID, oversize=10)
@@ -319,9 +324,7 @@ class WifiTest(unittest.TestCase):
             FakeIX500(scanner),
             mock.patch.object(sane, "CONFIG_DIR", self.config),
         ):
-            return job.run(
-                Path(self.tmp.name) / "pdfs", config.default_options(), WIFI_DEVICE
-            )
+            return job.run(Path(self.tmp.name) / "pdfs", config.default_options(), WIFI)
 
     @unittest.skipUnless(
         shutil.which(pages.TESSERACT) and shutil.which("pdftotext"),
@@ -386,8 +389,8 @@ class WifiTest(unittest.TestCase):
         fake = FakeIX500(scanner).__enter__()
         connect = monitor.Connector()
 
-        def scan(device_name):
-            batch = job.scan(config.default_options(), device_name)
+        def scan(target):
+            batch = job.scan(config.default_options(), target)
             return lambda progress: job.finish(
                 batch, out_dir, config.default_options(), progress
             )
@@ -408,6 +411,27 @@ class WifiTest(unittest.TestCase):
 
         self.addCleanup(stop)
         return watcher
+
+    def test_restart_reads_the_new_configuration_directory(self):
+        with (
+            FakeIX500(Scanner(HOSTID)),
+            mock.patch.object(sane, "CONFIG_DIR", self.config),
+        ):
+            with (
+                tempfile.TemporaryDirectory() as tmp,
+                mock.patch.object(sane, "CONFIG_DIR", Path(tmp) / "sane.d"),
+            ):
+                sane.write_config(None)
+                library = saneapi.Library()
+                try:
+                    library.devices()
+                finally:
+                    library.exit()
+            library = saneapi.Library()
+            try:
+                library.open(DEVICE).close()
+            finally:
+                library.exit()
 
     def test_sensors_are_read_through_libsane(self):
         scanner = Scanner(HOSTID, sheets=[(side(None), side(None))], presses=1)
@@ -458,7 +482,7 @@ class WifiTest(unittest.TestCase):
             FakeIX500(scanner),
             mock.patch.object(sane, "CONFIG_DIR", self.config),
         ):
-            library = saneapi.Library(config_dir=self.config)
+            library = saneapi.Library()
             try:
                 device = library.open(WIFI_DEVICE)
                 deadline = time.monotonic() + KEEP_ALIVE_WITHIN
@@ -485,13 +509,13 @@ class WifiTest(unittest.TestCase):
             FakeIX500(scanner),
             mock.patch.object(sane, "CONFIG_DIR", self.config),
             # every side blank: no OCR needed
-            mock.patch.object(job, "assemble", return_value=job.Assembled([], "", [])),
+            mock.patch.object(job, "assemble", return_value=job.Assembled([])),
             self.assertRaisesRegex(sane.ScanError, "blank"),
         ):
             job.run(
                 Path(self.tmp.name) / "pdfs",
                 config.default_options(),
-                WIFI_DEVICE,
+                WIFI,
                 keep_raw=raw,
             )
         (kept,) = raw.iterdir()

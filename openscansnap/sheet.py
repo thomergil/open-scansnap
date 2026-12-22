@@ -4,10 +4,13 @@ The scanner returns more than the sheet: its light gray backing shows on
 every side, and the sheet may be slightly turned. The sheet's edges are found
 statistically, so nothing depends on its size or on which way it was fed:
 
-1. The backing: the scanner captures backing before and after every sheet,
-   so the scan's first and last rows show its tones and noise. Paper is
-   brighter than every backing tone (the iX500's backing is light gray);
-   the paper's own level is the median of the pixels that bright.
+1. Measure the backing. The scanner captures backing before and after each
+   sheet, so the scan's first and last rows show its level and noise. A
+   scanner without overscan (the S1500 with stock SANE) starts and ends the
+   scan at the paper, so backing shows only beside a sheet narrower than the
+   scan window; then the first and last columns are used instead. Paper is
+   brighter than every backing tone. The paper level is the median of the
+   pixels above that threshold.
 2. From each side, sample lines every SAMPLE_MM inward. On each, the edge is
    where the first rise from the backing to paper brightness crosses half
    way between the two levels, to a fraction of a pixel: the usual position
@@ -62,7 +65,15 @@ FOUND_SHARE = 0.5
 # random depths, 10 mm and more (an off-white letter's left side: 18 mm, its
 # fitted line turned 2.3 degrees). The cutoff lies in that gap.
 EDGE_SCATTER_MM = 6.0
+# The smallest sheet the iX500 and the S1500 feed, in both directions (PFU's
+# specifications for both). Opposite edges closer than this are not a
+# sheet's: on green card stock, darker than the S1500's backing, a bright
+# stripe 1.8 mm wide was all that read as paper (2026-12-15).
+SMALLEST_SHEET_MM = 50.8
 SIDES = ("top", "bottom", "left", "right")
+# With backing only beside the sheet, the scan starts and ends at the paper,
+# so these sides have no visible edge.
+NO_BACKING_SIDES = ("top", "bottom")
 
 
 @dataclass(frozen=True)
@@ -71,24 +82,66 @@ class Edge:
     tilt: float  # radians, counterclockwise
 
 
-def straighten_and_crop(image: Image.Image, dpi: int) -> Image.Image:
-    """The sheet in a raw scan, straight by its edges and without backing."""
+@dataclass(frozen=True)
+class Crop:
+    """How to straighten and crop a raw scan, as measured by find_crop.
+
+    apply reproduces the result exactly on the same scan.
+    """
+
+    angle: float  # sheet tilt in degrees; apply rotates by -angle
+    fill: int  # backing level, used for corners uncovered by rotation
+    box: tuple[int, int, int, int] | None  # left, top, right, bottom; None: no crop
+
+    def record(self) -> dict:
+        """Return the crop as JSON-compatible values."""
+        return {
+            "angle": self.angle,
+            "fill": self.fill,
+            "box": None if self.box is None else list(self.box),
+        }
+
+    @classmethod
+    def from_record(cls, record: dict) -> "Crop":
+        """Rebuild a crop from the output of record()."""
+        return cls(
+            record["angle"],
+            record["fill"],
+            None if record["box"] is None else tuple(record["box"]),
+        )
+
+    def apply(self, image: Image.Image) -> Image.Image:
+        if self.angle:
+            image = image.rotate(
+                -self.angle,  # PIL rotates counterclockwise
+                resample=Image.Resampling.BICUBIC,
+                fillcolor=(self.fill,) * len(image.getbands()),
+            )
+        if self.box is not None:
+            image = image.crop(self.box)
+        return image
+
+
+def find_crop(image: Image.Image, dpi: int, backing_beside: bool = False) -> Crop:
+    """Measure the rotation and crop that isolate the sheet in a raw scan.
+
+    Set backing_beside when the scanner shows backing only beside the sheet.
+    Keep the full length if the top and bottom edges are uncertain.
+    """
     gray = _gray(image)
-    edges = find_edges(gray, dpi)
+    edges = find_edges(gray, dpi, backing_beside)
     tilts = _tilts(edges)
+    angle, fill = 0.0, 0
     if tilts:
         angle = float(np.degrees(np.median(tilts)))
-        if abs(angle) > 0:
-            level = _backing(gray, dpi)[0]
-            image = image.rotate(
-                -angle,  # PIL turns counterclockwise; the sheet is turned by angle
-                resample=Image.Resampling.BICUBIC,
-                fillcolor=(round(level),) * len(image.getbands()),
-            )
-            gray = _gray(image)
+        if angle:
+            fill = round(_backing(gray, dpi, backing_beside)[0])
+            turned = Crop(angle, fill, None).apply(image)
+            gray = _gray(turned)
             log.debug("sheet: turned %.2f degrees; its edges again", angle)
-            edges = find_edges(gray, dpi)
-    missing = [s for s in SIDES if edges[s] is None]
+            edges = find_edges(gray, dpi, backing_beside)
+    expected = NO_BACKING_SIDES if backing_beside else ()
+    missing = [s for s in SIDES if edges[s] is None and s not in expected]
     if missing:
         log.info("sheet: no %s edge found, not cropped there", " or ".join(missing))
     height, width = gray.shape
@@ -99,10 +152,8 @@ def straighten_and_crop(image: Image.Image, dpi: int) -> Image.Image:
         _position(edges["bottom"], float(height)),
     )
     log.debug("sheet: tilt %s, box %s", tilts, box)
-    left, top, right, bottom = (round(v) for v in box)
-    if right - left < 1 or bottom - top < 1:
-        return image
-    return image.crop((left, top, right, bottom))
+    cropped = tuple(round(v) for v in box)
+    return Crop(angle, fill, cropped)
 
 
 def turned_level(sheet: Image.Image, tilt: float, band: int) -> Image.Image:
@@ -149,15 +200,36 @@ def _tilts(edges: dict[str, "Edge | None"]) -> list[float]:
     return [e.tilt for e in edges.values() if e is not None]
 
 
-def find_edges(gray: np.ndarray, dpi: int) -> dict[str, Edge | None]:
+def find_edges(
+    gray: np.ndarray, dpi: int, backing_beside: bool = False
+) -> dict[str, Edge | None]:
     """Each side's edge in a smoothed grayscale scan; None where the
-    samples do not agree."""
-    level, threshold = _backing(gray, dpi)
+    samples do not agree, and for two opposite sides that would leave less
+    than the smallest sheet between them (a side without an edge is the
+    scan's border)."""
+    level, threshold = _backing(gray, dpi, backing_beside)
     paper = gray[gray > threshold]
     if not paper.size:
         return dict.fromkeys(SIDES)
     half = (level + float(np.median(paper))) / 2
-    return {side: _edge(gray, side, half, threshold, dpi) for side in SIDES}
+    edges = {
+        side: None
+        if backing_beside and side in NO_BACKING_SIDES
+        else _edge(gray, side, half, threshold, dpi)
+        for side in SIDES
+    }
+    height, width = gray.shape
+    for near, far, across in (("left", "right", width), ("top", "bottom", height)):
+        apart = _position(edges[far], float(across)) - _position(edges[near], 0.0)
+        if apart < pixels(SMALLEST_SHEET_MM, dpi):
+            log.debug(
+                "sheet: %s and %s edges %.0f px apart, less than any sheet",
+                near,
+                far,
+                apart,
+            )
+            edges[near] = edges[far] = None
+    return edges
 
 
 def _gray(image: Image.Image) -> np.ndarray:
@@ -179,10 +251,17 @@ def level_and_noise(values: np.ndarray) -> tuple[float, float]:
     return level, max(noise, QUANTIZATION_SIGMA)
 
 
-def _backing(gray: np.ndarray, dpi: int) -> tuple[float, float]:
-    """The backing's level, and the brightness above which a pixel is paper."""
+def _backing(
+    gray: np.ndarray, dpi: int, backing_beside: bool = False
+) -> tuple[float, float]:
+    """Return the backing level and the paper brightness threshold.
+
+    Both are measured on the scan's first and last rows, or on its first
+    and last columns when backing_beside is set.
+    """
     rows = pixels(BORDER_MM, dpi)
-    border = np.concatenate([gray[:rows].ravel(), gray[-rows:].ravel()])
+    ends = gray.T if backing_beside else gray
+    border = np.concatenate([ends[:rows].ravel(), ends[-rows:].ravel()])
     level, noise = level_and_noise(border)
     return level, float(
         np.percentile(border, BACKING_PERCENTILE)

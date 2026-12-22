@@ -47,9 +47,10 @@ from pathlib import Path
 from unittest import mock
 from openscansnap import sane
 signal.signal(signal.SIGINT, signal.default_int_handler)
+sane.CONFIG_DIR=Path(sys.argv[2]) / "sane.d"
 with mock.patch.object(sane, "SCANIMAGE", Path(sys.argv[1])):
     try:
-        sane.scan(Path(sys.argv[2]), "fake")
+        sane.scan(Path(sys.argv[2]), sane.Target("fake",sane.Model(None)))
     except sane.ScanStopped as e:
         print(e, *[page.name for page in e.pages])
 """
@@ -76,6 +77,21 @@ class ScannerTest(unittest.TestCase):
                 self.assertRaises(sane.ScanError),
             ):
                 sane.Scanner(host, hostid, password)
+
+    def test_usb_backend_cannot_read_saved_credentials(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(sane, "CONFIG_DIR", Path(tmp) / "sane.d"),
+            mock.patch.object(sane, "WIFI_CAPABLE", False),
+        ):
+            scanner = sane.Scanner(HOST, HOSTID, "1234")
+            sane.write_config(scanner)
+            directory = Path(sane.environment()["SANE_CONFIG_DIR"])
+            self.assertEqual(
+                (directory / "fujitsu.conf").read_text().splitlines(),
+                list(sane.USB_LINES),
+            )
+            self.assertEqual(sane.configured(), scanner)
 
     def test_config_names_the_scanner(self):
         with (
@@ -238,6 +254,27 @@ class ScannerTest(unittest.TestCase):
             self.assertEqual(conf.read_text().splitlines()[-1], f"wifi {HOST}")
 
 
+class ModelTest(unittest.TestCase):
+    def test_a_model_not_known_uses_auto_length_detection_where_it_has_it(self):
+        for name in ("ScanSnap iX1600", None):
+            with self.subTest(name=name):
+                offered = sane.model_named(name, has_auto_length=True)
+                not_offered = sane.model_named(name, has_auto_length=False)
+
+                self.assertEqual(offered.name, name)
+                self.assertIn("--ald=yes", offered.options)
+                self.assertNotIn("--ald=yes", not_offered.options)
+
+    def test_known_models_only_request_available_options(self):
+        for name, known in sane.MODELS.items():
+            with self.subTest(name=name):
+                offered = sane.model_named(name, has_auto_length=True)
+                not_offered = sane.model_named(name, has_auto_length=False)
+
+                self.assertEqual(offered, known)
+                self.assertEqual(not_offered, replace(known, options=()))
+
+
 class ScanCommandTest(unittest.TestCase):
     def test_interrupt_during_launch_cancels_the_new_child(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -251,17 +288,28 @@ class ScanCommandTest(unittest.TestCase):
                 return process
 
             with (
+                mock.patch.object(sane, "CONFIG_DIR", folder / "sane.d"),
                 mock.patch.object(sane, "SCANIMAGE", Path(sys.executable)),
                 mock.patch.object(subprocess, "Popen", side_effect=start),
                 self.assertRaises(sane.ScanStopped) as stopped,
             ):
                 try:
-                    sane.scan(folder, "fake")
+                    sane.scan(folder, sane.Target("fake", sane.Model(None)))
                 except KeyboardInterrupt:
                     self.fail("lost the child during launch")
             process.send_signal.assert_called_once_with(signal.SIGINT)
             process.communicate.assert_called_once_with(timeout=sane.CANCEL_WAIT)
             self.assertEqual(stopped.exception.pages, [side])
+
+    def test_a_second_interrupt_during_cancellation_reaps_the_child(self):
+        child = mock.Mock()
+        child.send_signal.side_effect = KeyboardInterrupt
+        try:
+            sane.cancel(child)
+        except KeyboardInterrupt:
+            self.fail("the scanner process escaped cancellation")
+        child.kill.assert_called_once()
+        child.wait.assert_called_once()
 
     def cancel(self, send: Callable[[int, int], None]) -> tuple[list[str], list[str]]:
         """Scan with FAKE_SCANIMAGE, send the scan Ctrl-C once its first side
@@ -308,7 +356,7 @@ class ScanCommandTest(unittest.TestCase):
             job.run(
                 Path(tmp),
                 replace(config.default_options(), language="eng+zzz"),
-                sane.USB_DEVICE,
+                sane.Target(sane.USB_DEVICE, sane.Model(None)),
             )
         scan.assert_not_called()
 

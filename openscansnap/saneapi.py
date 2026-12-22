@@ -37,6 +37,11 @@ class SaneError(Exception):
         self.status = status
 
 
+# sane.h, SANE_Option_Descriptor.cap
+CAP_SOFT_SELECT = 1
+CAP_INACTIVE = 1 << 5
+
+
 class _OptionDescriptor(ctypes.Structure):  # SANE_Option_Descriptor
     _fields_ = [
         ("name", ctypes.c_char_p),
@@ -51,22 +56,34 @@ class _OptionDescriptor(ctypes.Structure):  # SANE_Option_Descriptor
     ]
 
 
-class Library:
-    """libsane, initialised for the scanners configured in config_dir."""
+class _DeviceDescriptor(ctypes.Structure):  # SANE_Device
+    _fields_ = [
+        ("name", ctypes.c_char_p),
+        ("vendor", ctypes.c_char_p),
+        ("model", ctypes.c_char_p),
+        ("type", ctypes.c_char_p),
+    ]
 
-    def __init__(self, path: Path = LIBRARY, config_dir: Path | None = None):
+
+class Library:
+    """libsane with the same configuration as scanimage."""
+
+    def __init__(self, path: Path = LIBRARY):
         if not path.exists():
             raise sane.ScanError(
                 f"{path} not found; build SANE first (see docs/DEVELOPMENT.md)"
             )
-        # read by libsane; scanimage gets the same
-        os.environ.update(bundle.sane_environment(config_dir or sane.CONFIG_DIR))
+        os.environ.update(sane.environment())
         self._lib = lib = ctypes.CDLL(str(path))
         lib.sane_strstatus.restype = ctypes.c_char_p
         lib.sane_strstatus.argtypes = [ctypes.c_int]
         lib.sane_init.argtypes = [ctypes.POINTER(ctypes.c_int), ctypes.c_void_p]
         lib.sane_open.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
         lib.sane_close.argtypes = [ctypes.c_void_p]
+        lib.sane_get_devices.argtypes = [
+            ctypes.POINTER(ctypes.POINTER(ctypes.POINTER(_DeviceDescriptor))),
+            ctypes.c_int,
+        ]
         lib.sane_get_option_descriptor.restype = ctypes.POINTER(_OptionDescriptor)
         lib.sane_get_option_descriptor.argtypes = [ctypes.c_void_p, ctypes.c_int]
         lib.sane_control_option.argtypes = [
@@ -88,6 +105,26 @@ class Library:
         self.check(self._lib.sane_open(name.encode(), ctypes.byref(handle)), name)
         return Device(self, handle, name)
 
+    def devices(self) -> list[tuple[str, str]]:
+        """The scanners attached to this computer, as the backends list them:
+        (name, model) each, in the backends' order."""
+        listed = ctypes.POINTER(ctypes.POINTER(_DeviceDescriptor))()
+        self.check(
+            self._lib.sane_get_devices(ctypes.byref(listed), 1), "sane_get_devices"
+        )
+        found = []
+        index = 0
+        while listed[index]:
+            device = listed[index].contents
+            found.append(
+                (
+                    device.name.decode(TEXT_ENCODING, TEXT_ERRORS),
+                    device.model.decode(TEXT_ENCODING, TEXT_ERRORS),
+                )
+            )
+            index += 1
+        return found
+
     def exit(self) -> None:
         """Close every device and release libsane."""
         self._lib.sane_exit()
@@ -100,11 +137,15 @@ class Device:
         self.name = name  # as opened
         self._library, self._lib, self._handle = library, library._lib, handle
         self._options = {}  # option name: (number, type, size in bytes)
+        self._settable = set()
         number = 1  # option 0 is the option count
         while descriptor := self._lib.sane_get_option_descriptor(handle, number):
             option = descriptor.contents
             if option.name and option.type in (TYPE_BOOL, TYPE_INT, TYPE_STRING):
-                self._options[option.name.decode()] = (number, option.type, option.size)
+                key = option.name.decode()
+                self._options[key] = (number, option.type, option.size)
+                if option.cap & CAP_SOFT_SELECT and not option.cap & CAP_INACTIVE:
+                    self._settable.add(key)
             number += 1
 
     def read(self, names: tuple[str, ...]) -> dict[str, int]:
@@ -116,6 +157,19 @@ class Device:
             self._control(name, number, GET_VALUE, ctypes.byref(value))
             values[name] = value.value
         return values
+
+    def listed_model(self) -> str | None:
+        """The scanner's model as its backend lists it (SANE_Device.model,
+        from the scanner's INQUIRY: "ScanSnap S1500"); None when it is not
+        listed. A scanner opened by the backend's name alone ("fujitsu") is
+        the first one that backend lists."""
+        for name, model in self._library.devices():
+            if name == self.name or name.startswith(f"{self.name}:"):
+                return model
+        return None
+
+    def settable(self, name: str) -> bool:
+        return name in self._settable
 
     def has(self, name: str) -> bool:
         """Whether the scanner has this option (some come with the backend

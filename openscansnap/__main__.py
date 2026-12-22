@@ -27,6 +27,10 @@ log = logging.getLogger("openscansnap")
 
 
 def setup(args: argparse.Namespace) -> None:
+    if not sane.WIFI_CAPABLE:
+        raise sane.ScanError(
+            "Wi-Fi setup requires a Wi-Fi build of SANE. Connect by USB or install Open ScanSnap."
+        )
     password = getpass.getpass("Scanner password: ") if args.password else None
     hostid = None if args.hostid is None else parse_hostid(args.hostid)
     configured = scanner.set_up(args.host, hostid, password)
@@ -62,14 +66,16 @@ def scan(args: argparse.Namespace) -> None:
     print(f"Saved {job.run(out_dir, options, connected_scanner(), keep_raw)}")
 
 
-def connected_scanner() -> str:
-    """SANE's name of the scanner to use: on USB when it is there, as in the
-    app; the scanner itself is closed again for scanimage."""
+def connected_scanner() -> sane.Target:
+    """The scanner to use: on USB when it is there, as in the app; the
+    scanner itself is closed again for scanimage."""
     connector = monitor.Connector()
     try:
         device = connector()
+        target = sane.Target(device.name, monitor.model_of(device))
+        log.info("scanner model %s", target.model)
         device.close()
-        return device.name
+        return target
     except saneapi.SaneError as e:
         raise monitor.connection_error(e) or sane.ScanError(
             f"Scanner not available: {e}"
@@ -134,7 +140,7 @@ def main() -> None:
         print(e, file=sys.stderr)
         sys.exit(EXIT_CANCELLED)
     except KeyboardInterrupt:
-        print("Cancelled", file=sys.stderr)
+        print("Canceled", file=sys.stderr)
         sys.exit(EXIT_CANCELLED)
     except sane.ScanError as e:
         fail(f"{e}. {remedy(e)}" if remedy(e) else str(e))
