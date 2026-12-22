@@ -139,6 +139,7 @@ class MenuBarTest(Offscreen):
         app = mock.patch.object(self.menubar, "NSApplication")
         for other in (
             mock.patch.object(self.menubar, "NSStatusBar"),
+            mock.patch.object(self.menubar, "tell"),
         ):
             other.start()
             self.addCleanup(other.stop)

@@ -216,6 +216,10 @@ TEXT = {
     "making_sheet": "Processing {sheet}/{sheets}…",
     "ready_again": "{processing} Ready to scan again.",
     "finishing": "Finishing {n} PDF{s}, then quitting…",
+    "quit_signal": "Quitting…",
+    "quit_review": "Waiting on the review window: unsaved changes. Ctrl-C to force.",
+    "quit_kept": "Quit cancelled in the review window.",
+    "quit_force": "Ctrl-C to force.",
     "open_debug": "Open debug folder",
     "mode": "Scan mode",
     "quality": "Quality",
@@ -1016,6 +1020,7 @@ class MenuBar(NSObject):
             return
         signum, signalled = signalled, None
         log.info("quitting on %s", signal.Signals(signum).name)
+        tell(TEXT["quit_signal"])
         NSApplication.sharedApplication().terminate_(None)
 
     @objc.python_method
@@ -1024,15 +1029,20 @@ class MenuBar(NSObject):
         the user keeps changes under review instead."""
         quit_at_once_on_signals()
         reviewing = self.review_window
-        if reviewing and reviewing.has_changes() and not reviewing.discard_changes():
-            quit_on_signals()
-            return False
+        if reviewing and reviewing.has_changes():
+            tell(TEXT["quit_review"])
+            NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
+            if not reviewing.discard_changes():
+                tell(TEXT["quit_kept"])
+                quit_on_signals()
+                return False
         self.window.orderOut_(None)
         snapshot = self.monitor.snapshot
-        log.info(
-            "quitting; PDFs to finish first: %d",
-            snapshot.making + (snapshot.state == State.SCANNING),
-        )
+        pdfs = snapshot.making + (snapshot.state == State.SCANNING)
+        log.info("quitting; PDFs to finish first: %d", pdfs)
+        if pdfs:
+            finishing = TEXT["finishing"].format(n=pdfs, s="" if pdfs == 1 else "s")
+            tell(f"{finishing} {TEXT['quit_force']}")
         self.quitting_since = time.monotonic()
         self.monitor.stop(QUIT_WAIT_SECONDS)
         self.quit_state = QuitState.FINISHING
@@ -1157,6 +1167,14 @@ def quit_at_once_on_signals() -> None:
     """During a quit, a signal ends the app at once."""
     for each in QUIT_SIGNALS:
         signal.signal(each, signal.SIG_DFL)
+
+
+def tell(text: str) -> None:
+    """Print to the terminal under uv run; the .app's output goes nowhere."""
+    try:
+        print(text, flush=True)
+    except OSError:  # terminal closed
+        pass
 
 
 def use_debug_logging(on: bool) -> None:
