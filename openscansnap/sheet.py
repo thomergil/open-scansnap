@@ -173,7 +173,12 @@ def find_edges(
     if not paper.size:
         return dict.fromkeys(SIDES)
     half = (level + float(np.median(paper))) / 2
-    edges = {side: _edge(gray, side, half, threshold, dpi) for side in SIDES}
+    edges = {
+        side: None
+        if backing_beside and side in NO_BACKING_SIDES
+        else _edge(gray, side, half, threshold, dpi)
+        for side in SIDES
+    }
     height, width = gray.shape
     for near, far, across in (("left", "right", width), ("top", "bottom", height)):
         apart = _position(edges[far], float(across)) - _position(edges[near], 0.0)

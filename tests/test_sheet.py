@@ -206,6 +206,15 @@ class SheetTest(unittest.TestCase):
         self.assertLessEqual(abs(result.width - receipt), TOLERANCE_PX)
         self.assertGreaterEqual(result.height, height - past)
 
+    def test_print_at_both_ends_is_not_backing(self):
+        image = Image.new("RGB", LETTER, (BACKING,) * 3)
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((100, 0, 2400, LETTER[1] - 1), fill="black")
+        draw.rectangle((100, 120, 2400, LETTER[1] - 121), fill="white")
+        edges = sheet.find_edges(sheet._gray(image), DPI, backing_beside=True)
+        self.assertIsNone(edges["top"])
+        self.assertIsNone(edges["bottom"])
+
     def test_edges_closer_than_any_sheet_are_not_cropped_to(self):
         # Green card stock on the S1500, darker than its backing: only a
         # bright stripe on the card reads as paper (2026-12-15).
