@@ -267,6 +267,14 @@ def scan(options: Options, target: sane.Target, keep_raw: Path | None = None) ->
                 sides = sane.scan(sides_dir, target)
         except sane.ScanStopped as e:
             sides, stopped = e.pages, e
+        except KeyboardInterrupt:
+            # An interrupt can arrive after scanimage exits but before
+            # sane.scan returns its list of completed sides.
+            sides = sane.completed_sides(sides_dir)
+            if not sides:
+                shutil.rmtree(sides_dir, ignore_errors=True)
+                raise
+            stopped = sane.ScanCancelled(sides)
         except BaseException:
             shutil.rmtree(sides_dir, ignore_errors=True)
             raise
@@ -336,7 +344,7 @@ def _finish(
                         log.exception("cannot keep the scan for review")
     except KeyboardInterrupt:
         kept = keep_sides(sides_dir, out_dir, stem)
-        raise Cancelled(f"Cancelled; the scanned sides are in {kept}") from None
+        raise Cancelled(f"Canceled. The scanned sides are in {kept}") from None
     except Exception as e:
         kept = keep_sides(sides_dir, out_dir, stem)
         reason = describe(e)
@@ -344,6 +352,10 @@ def _finish(
             reason = f"{stopped}; then {reason}"
         raise sane.ScanError(f"{reason}. The scanned sides are in {kept}") from e
     shutil.rmtree(sides_dir, ignore_errors=True)
+    if isinstance(stopped, sane.ScanCancelled):
+        if path is None:
+            raise Cancelled("Canceled. All scanned sides were blank.")
+        raise Cancelled(f"Canceled. Saved the completed sides in {path}")
     if path is None:
         raise stopped or sane.ScanError("Every side was blank; nothing saved")
     if stopped:

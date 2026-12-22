@@ -497,6 +497,44 @@ class FinishKeepTest(unittest.TestCase):
             path = job.finish(batch, self.out, self.options, None, keep)
         return path, assembled, batch
 
+    def test_interrupt_after_scanner_exit_keeps_completed_sides(self):
+        def interrupted(folder, target):
+            (folder / "page0001.tif").touch()
+            (folder / "page0002.tif.part").touch()
+            raise KeyboardInterrupt
+
+        with (
+            mock.patch.object(sane, "scan", side_effect=interrupted),
+            mock.patch.object(pages, "missing_languages", return_value=[]),
+        ):
+            try:
+                batch = job.scan(self.options, sane.Target("fake", IX500))
+            except KeyboardInterrupt:
+                self.fail("the completed side was discarded")
+        self.addCleanup(shutil.rmtree, batch.sides_dir)
+        self.assertEqual(batch.sides, [batch.sides_dir / "page0001.tif"])
+        self.assertTrue(batch.sides[0].exists())
+        self.assertIsInstance(batch.stopped, sane.ScanCancelled)
+
+    def test_cli_exits_130_after_saving_a_canceled_scan(self):
+        from openscansnap import __main__ as cli
+
+        with (
+            mock.patch("sys.argv", ["openscansnap", "scan"]),
+            mock.patch.object(cli.signal, "signal"),
+            mock.patch.object(
+                cli,
+                "scan",
+                side_effect=lambda args: self.finish(None, sane.ScanCancelled([])),
+            ),
+            mock.patch("builtins.print") as report,
+            self.assertRaises(SystemExit) as exit,
+        ):
+            cli.main()
+        self.assertEqual(exit.exception.code, 130)
+        (path,) = self.out.glob("*.pdf")
+        self.assertIn(str(path), str(report.call_args))
+
     def test_keep_is_handed_the_pdf_and_its_pages(self):
         keep = mock.Mock()
         path, assembled, batch = self.finish(keep)

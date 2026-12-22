@@ -10,6 +10,7 @@ it never touches the scanner.
 
 import logging
 import queue
+import signal
 import string
 import threading
 from collections.abc import Callable
@@ -625,6 +626,9 @@ class Monitor:
     def _make_pdfs(self) -> None:
         """Make the PDFs queued (scans', and ones made again) one after the
         other, as they come in."""
+        # OCRmyPDF launches Tesseract in the terminal's process group.
+        # Its children inherit this thread's mask. The main thread handles quit.
+        signal.pthread_sigmask(signal.SIG_BLOCK, sane.QUIT_SIGNALS)
         while True:
             make_pdf, future = self._pdfs.get()
             if not future.set_running_or_notify_cancel():  # cancelled while waiting

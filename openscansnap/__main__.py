@@ -13,6 +13,7 @@ The scan command's defaults come from ~/.config/open-scansnap/config.toml
 import argparse
 import getpass
 import logging
+import signal
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -128,6 +129,8 @@ def main() -> None:
     c.set_defaults(run=scan)
 
     args = parser.parse_args()
+    for stop in (signal.SIGTERM, signal.SIGHUP):  # stop as Ctrl-C does
+        signal.signal(stop, signal.default_int_handler)
     bundle.use_bundled_tools()
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
     log.setLevel(logging.INFO if args.verbose else logging.WARNING)
@@ -137,7 +140,7 @@ def main() -> None:
         print(e, file=sys.stderr)
         sys.exit(EXIT_CANCELLED)
     except KeyboardInterrupt:
-        print("Cancelled", file=sys.stderr)
+        print("Canceled", file=sys.stderr)
         sys.exit(EXIT_CANCELLED)
     except sane.ScanError as e:
         fail(f"{e}. {remedy(e)}" if remedy(e) else str(e))

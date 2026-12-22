@@ -4,12 +4,15 @@ The backend in sane-backends/ (branch vens) is built into sane-prefix/; see
 docs/DEVELOPMENT.md. Its configuration lives in CONFIG_DIR, not in the build tree.
 """
 
+import contextlib
 import ipaddress
 import logging
 import os
 import plistlib
 import re
+import signal
 import subprocess
+import threading
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from xml.parsers.expat import ExpatError
@@ -68,9 +71,10 @@ SCAN_OPTIONS = [
 ]
 HOSTID_MAX = 2**64 - 1
 PASSWORD_MAX = 16  # characters; the backend's VENS_PASSWORD_MAX
-# scanimage cancels the scan on Ctrl-C (SIGINT reaches it too), ends the
-# job and releases the scanner; this long is allowed for that
+# scanimage cancels the scan on SIGINT, ends the job and releases the
+# scanner; this long is allowed for that
 CANCEL_WAIT = 10  # seconds
+CANCELLED = "Canceled"
 # scanimage's messages (sane_strstatus) for the failures a user can fix
 BUSY = "Device busy"
 REFUSED = "Access to resource has been denied"
@@ -112,6 +116,11 @@ class ScanStopped(ScanError):
     def __init__(self, message: str, pages: list[Path]):
         super().__init__(message)
         self.pages = pages
+
+
+class ScanCancelled(ScanStopped):
+    def __init__(self, pages: list[Path]):
+        super().__init__(CANCELLED, pages)
 
 
 @dataclass(frozen=True)
@@ -304,39 +313,71 @@ class Target:
     model: Model
 
 
+QUIT_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
+@contextlib.contextmanager
+def defer_interrupts():
+    """Let the CLI obtain the child handle before it has to cancel it."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    pending = False
+
+    def remember(signum, frame):
+        nonlocal pending
+        pending = True
+
+    deferred = []
+    try:
+        for stop in QUIT_SIGNALS:
+            if signal.getsignal(stop) is signal.default_int_handler:
+                signal.signal(stop, remember)
+                deferred.append(stop)
+        yield
+    finally:
+        for stop in deferred:
+            signal.signal(stop, signal.default_int_handler)
+    if pending:
+        raise KeyboardInterrupt
+
+
 def scan(out_dir: Path, target: Target) -> list[Path]:
     """Scan every sheet in the feeder of the scanner target into out_dir;
     return the page files in order. Raises ScanStopped, with the complete
-    sides, if scanning fails after some sides."""
+    sides, if scanning fails or is canceled after some sides."""
     if not SCANIMAGE.exists():
         raise ScanError(
             f"{SCANIMAGE} not found; build SANE first (see docs/DEVELOPMENT.md)"
         )
-    process = subprocess.Popen(
-        [
-            str(SCANIMAGE),
-            "-d",
-            target.device_name,
-            *SCAN_OPTIONS,
-            *target.model.options,
-            f"--batch={out_dir / PAGE_PATTERN}",
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        text=True,
-        env={**os.environ, **environment()},
-    )
+    process = None
     try:
+        with defer_interrupts():
+            process = subprocess.Popen(
+                [
+                    str(SCANIMAGE),
+                    "-d",
+                    target.device_name,
+                    *SCAN_OPTIONS,
+                    *target.model.options,
+                    f"--batch={out_dir / PAGE_PATTERN}",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                env={**os.environ, **environment()},
+                process_group=0,
+            )
         _, stderr = process.communicate()
     except KeyboardInterrupt:
-        try:
-            process.communicate(timeout=CANCEL_WAIT)  # keeps draining stderr
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-        raise
-    # scanimage renames a side to its page name only once it is complete
-    pages = sorted(out_dir.glob("page*.tif"))
+        if process is None:
+            raise
+        cancel(process)
+        pages = completed_sides(out_dir)
+        if not pages:
+            raise
+        raise ScanCancelled(pages) from None
+    pages = completed_sides(out_dir)
     log.info("scanimage exit status %d, %d sides", process.returncode, len(pages))
     said = stderr.strip().splitlines()
     if process.returncode not in (0, EXIT_NO_DOCS):
@@ -361,3 +402,20 @@ def scan(out_dir: Path, target: Target) -> list[Path]:
     if pages:
         raise ScanStopped(message, pages)
     raise ScanError(message)
+
+
+def completed_sides(out_dir: Path) -> list[Path]:
+    # scanimage renames a side to its page name only once it is complete.
+    return sorted(out_dir.glob("page*.tif"))
+
+
+def cancel(process: subprocess.Popen) -> None:
+    """Stop scanimage as Ctrl-C does, once: a second SIGINT makes it abort
+    before it ends the job. Killed if it takes longer than CANCEL_WAIT, or on
+    another Ctrl-C here."""
+    try:
+        process.send_signal(signal.SIGINT)
+        process.communicate(timeout=CANCEL_WAIT)  # keeps draining stderr
+    except (subprocess.TimeoutExpired, KeyboardInterrupt):
+        process.kill()
+        process.wait()

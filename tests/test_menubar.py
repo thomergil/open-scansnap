@@ -2,6 +2,7 @@
 
 import importlib.util
 import inspect
+import signal
 import tempfile
 import unittest
 from pathlib import Path
@@ -121,6 +122,7 @@ class MenuBarTest(Offscreen):
             quit_state=self.menubar.QuitState.RUNNING,
             reply_when_done=False,
         )
+        bar.quit_if_signalled = lambda: bar_class.quit_if_signalled(bar)
         bar.begin_quitting = lambda: bar_class.begin_quitting(bar)
         bar.finish_quitting = lambda s: bar_class.finish_quitting(bar, s)
         bar.refresh_ = lambda timer: bar_class.refresh_(bar, timer)
@@ -129,13 +131,46 @@ class MenuBarTest(Offscreen):
         return bar
 
     def quitting(self):
-        """AppKit's application and status bar, mocked: the application."""
+        """AppKit's application and status bar, mocked: the application. The
+        signal handlers a quit installs are undone after the test."""
+        for each in self.menubar.sane.QUIT_SIGNALS:
+            self.addCleanup(signal.signal, each, signal.getsignal(each))
+        self.addCleanup(setattr, self.menubar, "signalled", None)
         app = mock.patch.object(self.menubar, "NSApplication")
-        status_bar = mock.patch.object(self.menubar, "NSStatusBar")
+        for other in (
+            mock.patch.object(self.menubar, "NSStatusBar"),
+            mock.patch.object(self.menubar, "tell"),
+        ):
+            other.start()
+            self.addCleanup(other.stop)
         self.addCleanup(app.stop)
-        self.addCleanup(status_bar.stop)
-        status_bar.start()
         return app.start().sharedApplication.return_value
+
+    def test_signals_before_the_quit_begins_ask_to_quit_once(self):
+        app = self.quitting()
+        bar = self.quitting_bar(Snapshot(state=State.READY, making=1))
+        app.terminate_.side_effect = lambda _sender: bar.ask()
+        self.menubar.quit_on_signals()
+        signal.raise_signal(signal.SIGTERM)
+        signal.raise_signal(signal.SIGHUP)
+        bar.quit_if_signalled()
+        bar.quit_if_signalled()
+        app.terminate_.assert_called_once()
+        bar.monitor.stop.assert_called_once()  # the scanner is let go
+
+    def test_a_quit_kept_for_review_can_be_asked_again_by_a_signal(self):
+        app = self.quitting()
+        bar = self.quitting_bar(Snapshot(state=State.READY), keeps_changes=True)
+        app.terminate_.side_effect = lambda _sender: bar.ask()
+        self.menubar.quit_on_signals()
+        signal.raise_signal(signal.SIGTERM)
+        bar.quit_if_signalled()
+        # else the next signal ends the test run
+        self.assertNotEqual(signal.getsignal(signal.SIGTERM), signal.SIG_DFL)
+        signal.raise_signal(signal.SIGTERM)
+        bar.quit_if_signalled()
+        self.assertEqual(bar.review_window.discard_changes.call_count, 2)
+        bar.monitor.stop.assert_not_called()
 
     def test_quitting_waits_for_the_scan_in_progress(self):
         app = self.quitting()

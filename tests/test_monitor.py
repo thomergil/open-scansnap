@@ -1,5 +1,7 @@
 """The monitor's decisions, with a scripted scanner and scan."""
 
+import subprocess
+import sys
 import threading
 import time
 import unittest
@@ -140,6 +142,22 @@ class Connection:
 
 
 class MonitorTest(unittest.TestCase):
+    def test_pdf_child_survives_terminal_interrupt(self):
+        watcher = self.watch(Harness([NO_PAPER]))
+
+        def make_pdf(progress):
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    "import os,signal; os.kill(os.getpid(), signal.SIGINT)",
+                ],
+                check=True,
+            )
+            return Path("scan.pdf")
+
+        self.assertEqual(watcher.queue_pdf(make_pdf).result(SECONDS), Path("scan.pdf"))
+
     def watch(self, harness: Harness) -> Monitor:
         watcher = Monitor(harness.connect, harness.scan, poll=0.005, retry=0.005)
         watcher.start()

@@ -349,7 +349,11 @@ def installed_languages() -> list[str]:
     none when Tesseract itself is missing."""
     try:
         listing = subprocess.run(
-            [TESSERACT, "--list-langs"], capture_output=True, text=True, check=True
+            [TESSERACT, "--list-langs"],
+            capture_output=True,
+            text=True,
+            check=True,
+            process_group=0,
         )
     except (OSError, subprocess.CalledProcessError):
         return []
@@ -603,5 +607,6 @@ def tesseract(ink: np.ndarray, dpi: int, *args: str) -> str:
             text=True,
             check=True,
             env={**os.environ, "OMP_THREAD_LIMIT": "1"},  # callers run several at once
+            process_group=0,  # the app finishes its PDFs after a terminal's Ctrl-C
         )
     return result.stdout
