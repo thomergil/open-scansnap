@@ -203,9 +203,9 @@ Scanner captures color only. Mac `SsSvcImgFrmwk.framework` bundles OpenCV/ONNX a
 
 ## Build, updates, release
 
-- Sparkle 2 (MIT); `updates.updater()` loads bundled `Sparkle.framework`. `SUFeedURL` points to newest GitHub release's `appcast.xml`. `scripts/build-macos.sh` calls `generate_appcast`; sign with Keychain account `open-scansnap`, public key `SUPublicEDKey` in spec. Private key only owner's login Keychain/password manager; installed copies cannot update if lost. Release image notarization required (`RELEASE=1`).
+- Sparkle 2 (MIT); `updates.updater()` loads bundled `Sparkle.framework`. `SUFeedURL` points to newest GitHub release's `appcast.xml`. `scripts/build-macos.sh` calls `generate_appcast`; sign with Keychain account `open-scansnap`, public key `SUPublicEDKey` in spec. Private key only owner's login Keychain/password manager; installed copies cannot update if lost. Release images require notarization and stapling.
 - DMG (owner, 2026-11-23): app left, arrow, Applications right, name above. dmgbuild (MIT, pinned `packaging/macos/dmg-requirements.txt`, separate env) uses `dmg_settings.py`. `dmg_background.py`: 1×/2× in one TIFF. `dmg-tools/sync` satisfies GNU-style `sync`. `check_dmg_layout.py` validates mounted image before signing.
-- Release only with owner authorization. Follow local `RELEASE.md` on owner's Mac, ignored because it names signing-material locations.
+- Release only with owner authorization. Follow [RELEASE.md](RELEASE.md) on the signing Mac. Use the Open ScanSnap Keychain profile. Never commit credentials.
 
 ## Rejected approaches
 

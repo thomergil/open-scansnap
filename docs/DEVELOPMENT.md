@@ -147,16 +147,8 @@ uv run open-scansnap -v scan
 
 `scripts/build-macos.sh` builds the app and `dist/OpenScanSnap-<version>.dmg`.
 It signs with the login Keychain’s Developer ID if available, or ad-hoc.
-A release build requires notarization and stapling.
-
-```sh
-RELEASE=1 NOTARY_KEY_PATH=AuthKey.p8 NOTARY_KEY_ID=… NOTARY_ISSUER_ID=… \
-  scripts/build-macos.sh
-```
-
-Use an App Store Connect API key from the Developer ID’s team. Keep it
-outside the repo with mode `0600` and delete temporary copies after building.
-Sign the update feed with the login Keychain’s Sparkle key (account `open-scansnap`).
+For a release supporting macOS 13, follow [the release instructions](../RELEASE.md)
+for the pinned Ventura build, signing, notarization and publication.
 
 Press the scanner’s Scan button or use **Scan** in the menu. PDF creation
 runs in the background while the next sheets scan.
