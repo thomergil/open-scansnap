@@ -78,27 +78,43 @@ class ReplaceWithTest(InFolder):
             self.assertEqual(got.stdout.strip(), "red")
         self.assertEqual(self.leftovers(), [])
 
-    def test_metadata_the_volume_refuses_does_not_fail_the_replace(self):
+    def test_the_file_being_made_is_never_in_the_folder(self):
+        # where iCloud Drive could take it for a document of its own
         pdf = self.folder / "scan.pdf"
         pdf.write_bytes(b"old")
-        refusing = mock.Mock()
-        refusing.copyfile.return_value = -1
-        with mock.patch.object(files.ctypes, "CDLL", return_value=refusing):
-            files.replace_with(pdf, lambda path: path.write_bytes(b"new"))
-        self.assertEqual(pdf.read_bytes(), b"new")
+        seen = []
 
-    def test_a_failed_write_leaves_the_old_file(self):
+        def write(path):
+            path.write_bytes(b"new")
+            seen.extend(found.name for found in self.folder.iterdir())
+
+        files.replace_with(pdf, write)
+        self.assertEqual(seen, [pdf.name])
+
+    def test_a_failed_write_leaves_the_old_file_and_no_temporary(self):
         pdf = self.folder / "scan.pdf"
         pdf.write_bytes(b"old")
+        given = []
 
         def fail(path):
+            given.append(path)
             path.write_bytes(b"half")
             raise OSError("disk full")
 
         with self.assertRaises(OSError):
             files.replace_with(pdf, fail)
         self.assertEqual(pdf.read_bytes(), b"old")
+        self.assertFalse(given[0].exists())
         self.assertEqual(self.leftovers(), [])
+
+    def test_a_refused_replace_raises_and_leaves_the_old_file(self):
+        pdf = self.folder / "scan.pdf"
+        pdf.write_bytes(b"old")
+        self.folder.chmod(0o500)
+        self.addCleanup(self.folder.chmod, 0o700)
+        with self.assertRaises(OSError):
+            files.replace_with(pdf, lambda path: path.write_bytes(b"new"))
+        self.assertEqual(pdf.read_bytes(), b"old")
 
 
 class PrivateDirTest(InFolder):

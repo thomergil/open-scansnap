@@ -419,7 +419,9 @@ class AssembleTest(unittest.TestCase):
             mock.patch.object(job, "language_of", side_effect=["nld", "deu+eng"]),
             mock.patch.object(job, "sheet_turns", return_value=[0, 0]) as turns,
             mock.patch.object(job, "store_side", side_effect=store_side),
-            mock.patch.object(pdf, "write") as write,
+            mock.patch.object(
+                pdf, "write", side_effect=lambda pages, p, o: p.write_bytes(b"%PDF")
+            ) as write,
         ):
             options = config.default_options()
             path = self.tmp / "scan.pdf"

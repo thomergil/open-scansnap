@@ -3,21 +3,24 @@ never part of either, even after a crash or a power loss; and private
 folders, the owner's only."""
 
 import contextlib
-import ctypes
 import fcntl
 import glob
 import os
+import shutil
 import stat
-import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
+from Foundation import (
+    NSURL,
+    NSError,
+    NSFileManager,
+    NSItemReplacementDirectory,
+    NSUserDomainMask,
+)
+
 PRIVATE_DIR, PRIVATE_FILE = 0o700, 0o600  # the owner's only
-PERMISSIONS = 0o777  # read, write and run for all three: no setuid and the like
-# copyfile(3): the ACL and the extended attributes (Finder tags, comments)
-COPYFILE_ACL, COPYFILE_XATTR = 1 << 0, 1 << 2
-LIBSYSTEM = "/usr/lib/libSystem.B.dylib"
 
 
 def replace_file(path: Path, data: bytes, mode: int) -> None:
@@ -29,35 +32,65 @@ def replace_file(path: Path, data: bytes, mode: int) -> None:
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
-    _sync_folder(path.parent)
+    _sync_path(path.parent)
 
 
 def replace_with(path: Path, write: Callable[[Path], None]) -> None:
-    """Replace the file path with what write puts in the path it is given (a
-    new file beside path), keeping path's permissions and, on macOS, its
-    ACL and extended attributes (Finder tags, comments) where the volume
-    takes them. A crash can leave the new file beside path (leftovers)."""
-    old = os.stat(path)
-    fd, name = tempfile.mkstemp(
-        dir=path.parent, prefix=_leftover_prefix(path), suffix=path.suffix
-    )
-    os.close(fd)
-    temporary = Path(name)
+    """Replace the file path with what write puts in the path it is given,
+    keeping path's permissions, ACL, extended attributes (Finder tags,
+    comments) and creation date.
+
+    The new file is made in a temporary folder, not in path's own, which
+    iCloud Drive may sync. Not with NSFileCoordinator: macOS can kill a
+    process for using it (AGENTS.md)."""
+    temporary_folder = _make_temporary_folder(path)
     try:
-        write(temporary)
-        os.chmod(temporary, stat.S_IMODE(old.st_mode) & PERMISSIONS)
-        _copy_metadata(path, temporary)
-        fd = os.open(temporary, os.O_RDONLY)
-        try:
-            _sync(fd)
-        finally:
-            os.close(fd)
-        os.replace(temporary, path)
-    except BaseException:
-        temporary.unlink(missing_ok=True)
-        raise
+        new = temporary_folder / path.name
+        write(new)
+        _sync_path(new)
+        _swap_in(new, path)
+    finally:
+        shutil.rmtree(temporary_folder, ignore_errors=True)
     with contextlib.suppress(OSError):  # replaced already; some volumes cannot sync
-        _sync_folder(path.parent)
+        _sync_path(path.parent)
+
+
+def _make_temporary_folder(path: Path) -> Path:
+    """Make a temporary folder outside path's folder but on its volume, so
+    that a file made there can replace path in one step."""
+    manager = NSFileManager.defaultManager()
+    folder, error = manager.URLForDirectory_inDomain_appropriateForURL_create_error_(
+        NSItemReplacementDirectory,
+        NSUserDomainMask,
+        NSURL.fileURLWithPath_(str(path)),
+        True,
+        None,
+    )
+    if folder is None:
+        raise _os_error(error)
+    return Path(folder.path())
+
+
+def _swap_in(new: Path, path: Path) -> None:
+    """Put new in the place of path, with path's permissions and metadata."""
+    manager = NSFileManager.defaultManager()
+    done, _, error = (
+        manager.replaceItemAtURL_withItemAtURL_backupItemName_options_resultingItemURL_error_(
+            NSURL.fileURLWithPath_(str(path)),
+            NSURL.fileURLWithPath_(str(new)),
+            None,
+            0,
+            None,
+            None,
+        )
+    )
+    if not done:
+        raise _os_error(error)
+
+
+def _os_error(error: NSError) -> OSError:
+    # job adds its own period
+    return OSError(error.localizedDescription().removesuffix("."))
 
 
 def leftovers(path: Path) -> list[Path]:
@@ -100,21 +133,6 @@ def _refuse_unsafe(folder: Path) -> None:
         raise PermissionError(f"{folder} is a link or another user's")
 
 
-def _copy_metadata(source: Path, target: Path) -> None:
-    """source's ACL and extended attributes on target, where the volume
-    takes them (copyfile(3)); kept as far as it goes, never a failure."""
-    if sys.platform != "darwin":
-        return
-    copyfile = ctypes.CDLL(LIBSYSTEM, use_errno=True).copyfile
-    copyfile.argtypes = [
-        ctypes.c_char_p,
-        ctypes.c_char_p,
-        ctypes.c_void_p,
-        ctypes.c_uint32,
-    ]
-    copyfile(bytes(source), bytes(target), None, COPYFILE_ACL | COPYFILE_XATTR)
-
-
 def _written(path: Path, data: bytes, mode: int) -> Path:
     """A new file beside path holding data, on the disk."""
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
@@ -131,9 +149,10 @@ def _written(path: Path, data: bytes, mode: int) -> Path:
     return temporary
 
 
-def _sync_folder(folder: Path) -> None:
-    """Put folder's entries (a rename, a new link) on the disk."""
-    fd = os.open(folder, os.O_RDONLY)
+def _sync_path(path: Path) -> None:
+    """Put path on the disk: a file's data, or a folder's entries (a rename,
+    a new link)."""
+    fd = os.open(path, os.O_RDONLY)
     try:
         _sync(fd)
     finally:
