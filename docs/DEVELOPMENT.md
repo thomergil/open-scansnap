@@ -14,10 +14,12 @@ uv run open-scansnap scan     # writes ~/Downloads/scan_<date>_<time>.pdf
 The scan settings control which steps run.
 
 1. **SANE** scans both sides of each sheet in color. The `fujitsu` backend
-   supports the iX500 over USB. The `vens` branch of `sane-backends/` adds Wi-Fi.
-2. **`openscansnap.sheet`** samples the four edges every 0.7 mm and fits lines
+   supports the iX500 and S1500 series over USB. The `vens` branch of
+   `sane-backends/` adds Wi-Fi for the iX500.
+2. **`openscansnap.sheet`** samples visible edges every 0.7 mm and fits lines
    with Theil–Sen. It uses the tilt and outline to straighten and crop either
-   feed orientation. It ignores edges with scatter over 6 mm
+   feed orientation. On the S1500, only the side edges show backing, so
+   the crop keeps the full length. It ignores edges with scatter over 6 mm
    (`sheet.EDGE_SCATTER_MM`), and opposite edges closer together than the
    smallest sheet the scanner feeds (`sheet.SMALLEST_SHEET_MM`).
 3. **`openscansnap.showthrough`** removes show-through by mirroring and aligning
@@ -50,6 +52,13 @@ If scanning fails mid-batch, the PDF contains completed sides and the app
 reports the interruption. If the PDF cannot be written, the app reports where
 it kept the sides. Look beside the intended PDF or, if the destination failed,
 in the temporary folder.
+
+In a terminal, Ctrl-C asks the menu bar app to finish active scans and PDFs
+before quitting. A second interrupt during shutdown forces it to quit.
+During a command-line scan, Ctrl-C stops the feeder and saves completed
+sides to a PDF. During PDF creation, it keeps the raw sides and reports
+their location.
+The command exits with status 130 after cancellation.
 
 ## Install (macOS)
 
@@ -154,7 +163,9 @@ runs in the background while the next sheets scan.
 
 The review window opens after PDF creation when enabled. It lists all sides,
 including dropped blanks, and their storage modes. **Store as** applies to
-selected sides. **Update PDF** rebuilds the PDF in place. The app keeps the
+selected sides. **Update PDF** reuses saved pages and previews for the
+selected modes, rebuilds damaged previews from the raw scan, and replaces
+the PDF in place. The app keeps the
 latest scan losslessly in `~/Library/Application Support/open-scansnap/review`
 until it keeps the next scan. If you delete its PDF, the app removes the scan
 on the next scan or app launch (`openscansnap/review.py`).

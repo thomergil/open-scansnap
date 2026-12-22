@@ -52,6 +52,7 @@ Requires Apple silicon and macOS 13 or later. Only one app can use the scanner a
 | ScanSnap iX1300 | ❓ | ❓ |
 | ScanSnap iX100 | ❓ | ❓ |
 | ScanSnap S1500 | no Wi-Fi | ❓ |
+| ScanSnap S1500M | no Wi-Fi | ✅ tested with Homebrew SANE |
 
 SANE’s fujitsu backend supports all listed models over USB, so they are likely to work. The Wi-Fi protocol is known only for the iX500.
 
