@@ -349,7 +349,11 @@ def installed_languages() -> list[str]:
     none when Tesseract itself is missing."""
     try:
         listing = subprocess.run(
-            [TESSERACT, "--list-langs"], capture_output=True, text=True, check=True
+            [TESSERACT, "--list-langs"],
+            capture_output=True,
+            text=True,
+            check=True,
+            process_group=0,
         )
     except (OSError, subprocess.CalledProcessError):
         return []

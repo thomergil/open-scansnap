@@ -180,7 +180,6 @@ REFRESH_SECONDS = 0.25
 # that does not answer can take longer, and the scanner then drops the
 # reservation by itself within 30 s.
 QUIT_WAIT_SECONDS = 2.0
-QUIT_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 LOG_FILE = config.LOG_DIR / "open-scansnap.log"
 STDERR_FD = 2  # the process's standard error, which native libraries write to
 QUIET_LOGGERS = ("fontTools", "ocrmypdf")
@@ -1154,7 +1153,7 @@ def quit_on_signals() -> None:
     """Quit as the Quit menu item does. The handler only records the signal:
     it can interrupt logging or a write, which it must not start again. The
     refresh timer takes it up, even under a dialog."""
-    for each in QUIT_SIGNALS:
+    for each in sane.QUIT_SIGNALS:
         signal.signal(each, ask_to_quit)
 
 
@@ -1165,7 +1164,7 @@ def ask_to_quit(signum: int, _frame) -> None:
 
 def quit_at_once_on_signals() -> None:
     """During a quit, a signal ends the app at once."""
-    for each in QUIT_SIGNALS:
+    for each in sane.QUIT_SIGNALS:
         signal.signal(each, signal.SIG_DFL)
 
 

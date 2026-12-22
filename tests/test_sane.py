@@ -239,6 +239,30 @@ class ScannerTest(unittest.TestCase):
 
 
 class ScanCommandTest(unittest.TestCase):
+    def test_interrupt_during_launch_cancels_the_new_child(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            side = folder / "page0001.tif"
+            process = mock.Mock()
+
+            def start(*args, **kwargs):
+                side.touch()
+                signal.raise_signal(signal.SIGINT)
+                return process
+
+            with (
+                mock.patch.object(sane, "SCANIMAGE", Path(sys.executable)),
+                mock.patch.object(subprocess, "Popen", side_effect=start),
+                self.assertRaises(sane.ScanStopped) as stopped,
+            ):
+                try:
+                    sane.scan(folder, "fake")
+                except KeyboardInterrupt:
+                    self.fail("lost the child during launch")
+            process.send_signal.assert_called_once_with(signal.SIGINT)
+            process.communicate.assert_called_once_with(timeout=sane.CANCEL_WAIT)
+            self.assertEqual(stopped.exception.pages, [side])
+
     def cancel(self, send: Callable[[int, int], None]) -> tuple[list[str], list[str]]:
         """Scan with FAKE_SCANIMAGE, send the scan Ctrl-C once its first side
         is complete: the SIGINTs scanimage got, and what the scan said."""

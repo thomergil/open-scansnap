@@ -133,7 +133,7 @@ class MenuBarTest(Offscreen):
     def quitting(self):
         """AppKit's application and status bar, mocked: the application. The
         signal handlers a quit installs are undone after the test."""
-        for each in self.menubar.QUIT_SIGNALS:
+        for each in self.menubar.sane.QUIT_SIGNALS:
             self.addCleanup(signal.signal, each, signal.getsignal(each))
         self.addCleanup(setattr, self.menubar, "signalled", None)
         app = mock.patch.object(self.menubar, "NSApplication")

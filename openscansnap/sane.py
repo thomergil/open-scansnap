@@ -4,6 +4,7 @@ The backend in sane-backends/ (branch vens) is built into sane-prefix/; see
 docs/DEVELOPMENT.md. Its configuration lives in CONFIG_DIR, not in the build tree.
 """
 
+import contextlib
 import ipaddress
 import logging
 import os
@@ -11,6 +12,7 @@ import plistlib
 import re
 import signal
 import subprocess
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from xml.parsers.expat import ExpatError
@@ -226,6 +228,35 @@ def ensure_config() -> None:
         write_config(configured())
 
 
+QUIT_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
+@contextlib.contextmanager
+def defer_interrupts():
+    """Let the CLI obtain the child handle before it has to cancel it."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    pending = False
+
+    def remember(signum, frame):
+        nonlocal pending
+        pending = True
+
+    deferred = []
+    try:
+        for stop in QUIT_SIGNALS:
+            if signal.getsignal(stop) is signal.default_int_handler:
+                signal.signal(stop, remember)
+                deferred.append(stop)
+        yield
+    finally:
+        for stop in deferred:
+            signal.signal(stop, signal.default_int_handler)
+    if pending:
+        raise KeyboardInterrupt
+
+
 def scan(out_dir: Path, device_name: str) -> list[Path]:
     """Scan every sheet in the feeder of the scanner device_name (SANE's
     name) into out_dir; return the page files in order. Raises ScanStopped,
@@ -235,23 +266,27 @@ def scan(out_dir: Path, device_name: str) -> list[Path]:
         raise ScanError(
             f"{SCANIMAGE} not found; build SANE first (see docs/DEVELOPMENT.md)"
         )
-    process = subprocess.Popen(
-        [
-            str(SCANIMAGE),
-            "-d",
-            device_name,
-            *SCAN_OPTIONS,
-            f"--batch={out_dir / PAGE_PATTERN}",
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        text=True,
-        env={**os.environ, **bundle.sane_environment(CONFIG_DIR)},
-        process_group=0,  # a terminal's Ctrl-C reaches only cancel's
-    )
+    process = None
     try:
+        with defer_interrupts():
+            process = subprocess.Popen(
+                [
+                    str(SCANIMAGE),
+                    "-d",
+                    device_name,
+                    *SCAN_OPTIONS,
+                    f"--batch={out_dir / PAGE_PATTERN}",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                env={**os.environ, **bundle.sane_environment(CONFIG_DIR)},
+                process_group=0,
+            )
         _, stderr = process.communicate()
     except KeyboardInterrupt:
+        if process is None:
+            raise
         cancel(process)
         pages = sorted(out_dir.glob("page*.tif"))
         if not pages:
