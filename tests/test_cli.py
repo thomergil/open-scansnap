@@ -45,6 +45,15 @@ class ScanFlagsTest(unittest.TestCase):
             cli.scan(argparse.Namespace(**args))
         return job.run.call_args.args[1]
 
+    def test_usb_only_setup_never_asks_for_credentials(self):
+        with (
+            mock.patch.object(sane, "WIFI_CAPABLE", False),
+            mock.patch.object(cli.getpass, "getpass") as password,
+            self.assertRaisesRegex(sane.ScanError, "USB"),
+        ):
+            cli.setup(argparse.Namespace(password=True))
+        password.assert_not_called()
+
     def test_flags_override_the_settings_file(self):
         options = self.scan(mode="gray", quality="draft", language="deu")
         self.assertEqual(

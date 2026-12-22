@@ -66,19 +66,14 @@ class _DeviceDescriptor(ctypes.Structure):  # SANE_Device
 
 
 class Library:
-    """libsane, initialised for the scanners configured in config_dir."""
+    """libsane with the same configuration as scanimage."""
 
-    def __init__(self, path: Path = LIBRARY, config_dir: Path | None = None):
+    def __init__(self, path: Path = LIBRARY):
         if not path.exists():
             raise sane.ScanError(
                 f"{path} not found; build SANE first (see docs/DEVELOPMENT.md)"
             )
-        # read by libsane; scanimage gets the same
-        os.environ.update(
-            sane.environment()
-            if config_dir is None
-            else bundle.sane_environment(config_dir)
-        )
+        os.environ.update(sane.environment())
         self._lib = lib = ctypes.CDLL(str(path))
         lib.sane_strstatus.restype = ctypes.c_char_p
         lib.sane_strstatus.argtypes = [ctypes.c_int]

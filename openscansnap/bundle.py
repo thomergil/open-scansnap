@@ -6,6 +6,7 @@ Tesseract (tesseract/, its libraries with the app's others) beside the
 Python code, in the same layout.
 """
 
+import _ctypes
 import ctypes.util
 import os
 import sys
@@ -60,11 +61,16 @@ def wifi_capable() -> bool:
     name = (
         "libsane-fujitsu.1.so" if sys.platform == "darwin" else "libsane-fujitsu.so.1"
     )
+    # A CDLL reference keeps the backend loaded across sane_exit. It then
+    # reuses the first configuration directory when libsane starts again.
     try:
-        backend = ctypes.CDLL(str(SANE_BACKENDS / name))
+        handle = _ctypes.dlopen(str(SANE_BACKENDS / name))
+        try:
+            return bool(_ctypes.dlsym(handle, "sanei_fujitsu_vens_open"))
+        finally:
+            _ctypes.dlclose(handle)
     except OSError:
         return False
-    return hasattr(backend, "sanei_fujitsu_vens_open")
 
 
 def sane_environment(config_dir: Path) -> dict[str, str]:

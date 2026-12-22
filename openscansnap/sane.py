@@ -257,10 +257,7 @@ class Model:
     # scanner-model option); None: it did not say
     name: str | None
     options: tuple[str, ...] = ()  # scanimage options
-    # Whether the scan shows the backing only beside the sheet, not before
-    # and after it: sheet.straighten_and_crop measures the backing in the
-    # side columns, and sheet.snapped_to_paper crops the end, which no edge
-    # marks.
+    # With backing only beside the paper, keep the full length.
     backing_beside: bool = False
 
     def __str__(self) -> str:
