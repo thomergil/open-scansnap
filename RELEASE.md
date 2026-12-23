@@ -28,6 +28,35 @@ Never paste credentials into logs, release notes or tracked files.
   Never generate a replacement. Existing installations trust the public key
   in `packaging/macos/OpenScanSnap.spec`.
 
+### Install the build and test tools
+
+micromamba builds the Ventura libraries. The variables stop Homebrew from
+upgrading Tesseract or Python, which the tests use, along the way.
+
+```sh
+export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1
+brew install micromamba
+```
+
+Tart runs the Ventura test machine. Cirrus Labs joined OpenAI in April 2026,
+and Tart moved from `cirruslabs/tart` to `openai/tart`. Its Homebrew tap,
+`openai/tools`, installs only after `brew trust`. The signed download needs no
+such exception. Its signer must still be Cirrus Labs, team `9M2P8L4D89`, as
+before the move.
+
+```sh
+tools=build/cache/tart-2.43.0
+mkdir -p "$tools"
+curl -fsSL https://github.com/openai/tart/releases/download/2.43.0/tart.tar.gz -o "$tools/tart.tar.gz"
+echo "5816bc7d7c292bea1255a0f6a394d3765b07fe776ed899cf8e8de4459a2c1411  $tools/tart.tar.gz" | shasum -a 256 -c -
+tar -xzf "$tools/tart.tar.gz" -C "$tools"
+codesign --verify --deep --strict -R '=anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"' "$tools/tart.app"
+spctl -a -t exec -vv "$tools/tart.app"
+"$tools/tart.app/Contents/MacOS/tart" clone ghcr.io/cirruslabs/macos-ventura-base:latest openscansnap-ventura
+```
+
+The test machine is a 33 GB download. Start it before the build.
+
 ### Restore Wi-Fi support on a fresh checkout
 
 Skip this if the local SANE checkout already has the Wi-Fi changes. Mount the
@@ -45,11 +74,19 @@ hdiutil detach "/Volumes/Open ScanSnap"
 
 ## Prepare the release
 
-Update the version in `pyproject.toml` and `openscansnap/__init__.py`, refresh
-`uv.lock`, review the diff for private data and commit on main. Prepare
+Update the version in `pyproject.toml`, `openscansnap/__init__.py` and the
+`open-scansnap` entry of `uv.lock`, review the diff for private data and commit
+on main. Prepare
 `dist/OpenScanSnap-VERSION-release-notes.md` with changes and update instructions.
 Keep regression samples in the ignored samples directory. Run the checks with
 the development environment and Wi-Fi SANE build installed.
+
+Homebrew's Tesseract has only English. The tests on private samples need every
+bundled language, so the block below collects them in `$root/tessdata`.
+
+The blocks share their variables. A shell that loses them between commands, as
+an agent's does, must save them with `declare -p NAME... > build/release.env`
+after each block, and start the next with `set -eu; source build/release.env`.
 
 ```sh
 set -eu
@@ -84,7 +121,13 @@ done
 (cd "$languages" && grep -v '^#' "$list" | shasum -a 256 -c -)
 ruff check .
 ruff format --check .
-.venv/bin/python -m pytest
+mkdir "$root/tessdata"
+ln -s /opt/homebrew/share/tessdata/* "$languages"/*.traineddata "$root/tessdata/"
+export TESSDATA_PREFIX="$root/tessdata"
+.venv/bin/python -m pytest -n 4 --ignore tests/test_samples.py & general=$!
+.venv/bin/python -m pytest -n 7 tests/test_samples.py
+wait "$general"
+unset TESSDATA_PREFIX
 ```
 
 ## Build for Ventura
@@ -378,10 +421,11 @@ cp "$dmg" "$dmg.sha256" "$final/appcast.xml" dist/
 ## Test on Ventura
 
 On a clean Apple silicon Mac running macOS 13, mount the signed DMG and run
-the commands below. A disposable Tart VM works. Use `tart clone ghcr.io/cirruslabs/macos-ventura-base:latest openscansnap-ventura` and
+the commands below. The Tart machine from the setup works, with `tart` being
+`build/cache/tart-2.43.0/tart.app/Contents/MacOS/tart`. Run
 `tart run openscansnap-ventura --no-graphics --dir="release:$final:ro"`.
 In a second terminal, run `tart exec -it openscansnap-ventura /bin/bash`
-and run the block below in the guest. Stop the VM after the test with
+and run the block below in the guest. Stop the machine after the test with
 `tart stop openscansnap-ventura` on the host.
 
 ```sh
