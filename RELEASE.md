@@ -83,7 +83,8 @@ done
 (cd "$languages" && grep -v '^#' "$list" | shasum -a 256 -c -)
 ruff check .
 ruff format --check .
-.venv/bin/python -m unittest discover -s tests
+.venv/bin/python -m pip install -q --require-hashes --only-binary :all: -r requirements-test.txt
+.venv/bin/python -m pytest
 ```
 
 ## Build for Ventura

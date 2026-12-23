@@ -24,6 +24,15 @@ dependencies = [
 open-scansnap = "openscansnap.__main__:main"
 open-scansnap-app = "openscansnap.menubar:main"
 
+[dependency-groups]
+dev = ["pytest", "pytest-xdist"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+# 12: more take no less time, as the fake scanner's tests run one after another
+addopts = "--numprocesses=auto --maxprocesses=12 --dist=loadgroup"
+
 [build-system]
 requires = ["uv_build>=0.13.15,<0.14"]
 build-backend = "uv_build"

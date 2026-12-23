@@ -70,10 +70,10 @@ def samples() -> list[Path]:
 @unittest.skipUnless(shutil.which(pages.TESSERACT), "needs Tesseract")
 class SamplesTest(unittest.TestCase):
     @unittest.skipUnless(samples(), "no samples/ with expected.toml")
-    def test_each_sample_comes_out_as_checked(self):
+    def test_every_side_of_each_sample_has_an_entry(self):
         for sample in samples():
             with self.subTest(sample=sample.name):
-                self.check_sample(sample, read_expected(sample))
+                self.assertEqual(len(scan_sides(sample)), len(read_expected(sample)))
 
     def test_required_text_follows_retained_pages(self):
         dpi = 300
@@ -95,14 +95,17 @@ class SamplesTest(unittest.TestCase):
                 {"mode": "blank"},
                 {"mode": "lineart", "reads": [last]},
             ]
-            self.check_sample(sample, expected)
+            sides = dict(enumerate(scan_sides(sample), 1))
+            self.check_sides(sides, expected)
             expected[2]["reads"] = [first]
             with self.assertRaisesRegex(
                 AssertionError, "side 3: required text 1 missing"
             ):
-                self.check_sample(sample, expected)
+                self.check_sides(sides, expected)
 
-    def check_sample(self, sample: Path, expected: list[dict]) -> None:
+    def check_sides(self, sides: dict[int, Path], expected: list[dict]) -> None:
+        """Make the pages of sides, by their number in the scan, and compare
+        each with its entry in expected."""
         options = config.default_options()
         tilts = {}
         save_page = pdf.save_page
@@ -117,7 +120,7 @@ class SamplesTest(unittest.TestCase):
             directory = Path(tmp)
             with mock.patch.object(pdf, "save_page", side_effect=save_with_tilt):
                 assembled = job.assemble(
-                    dict(enumerate(scan_sides(sample), 1)),
+                    sides,
                     directory,
                     options,
                     model=IX500,
@@ -158,6 +161,30 @@ class SamplesTest(unittest.TestCase):
                         phrase and f" {phrase} " in f" {text} ",
                         f"side {side.number}: required text {index} missing from the PDF",
                     )
+
+
+def sheet_test(sample: Path, first: int):
+    """A test of the sheet of sample whose front is side number first."""
+
+    def test(self):
+        numbers = range(first, first + job.SIDES_PER_SHEET)
+        sides = {
+            n: side for n, side in enumerate(scan_sides(sample), 1) if n in numbers
+        }
+        self.check_sides(sides, read_expected(sample)[first - 1 : numbers.stop - 1])
+
+    return test
+
+
+# A test per sheet, so that they can run at once: a sheet's pages depend on its
+# own two sides alone (job.assemble).
+for _sample in samples():
+    for _first in range(1, len(scan_sides(_sample)) + 1, job.SIDES_PER_SHEET):
+        setattr(
+            SamplesTest,
+            f"test_{_sample.name.replace('-', '_')}_from_side_{_first:02d}",
+            sheet_test(_sample, _first),
+        )
 
 
 def record(sample: Path) -> None:

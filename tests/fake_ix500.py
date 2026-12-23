@@ -247,6 +247,11 @@ class _UDP(socketserver.ThreadingUDPServer):
     daemon_threads = True
 
 
+# How often a server looks whether to stop: at socketserver's 0.5 s, stopping
+# the three took a second of every test
+STOP_POLL_SECONDS = 0.01
+
+
 class FakeIX500:
     """Serve a Scanner on HOST until stopped."""
 
@@ -262,7 +267,9 @@ class FakeIX500:
 
     def __enter__(self):
         for server in self.servers:
-            threading.Thread(target=server.serve_forever, daemon=True).start()
+            threading.Thread(
+                target=server.serve_forever, args=(STOP_POLL_SECONDS,), daemon=True
+            ).start()
         return self
 
     def __exit__(self, *exc):

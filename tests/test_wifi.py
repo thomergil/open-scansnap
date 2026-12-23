@@ -344,11 +344,19 @@ class WifiTest(unittest.TestCase):
         self.assertIn("ALPHA", text)
         self.assertIsNone(scanner.holder)
 
-    @unittest.skipUnless(shutil.which(pages.TESSERACT), "needs Tesseract")
+    def one_page_made(self):
+        """job.assemble making one page at once: for tests of what follows."""
+        recipe = job.Recipe(None, None, None, config.default_options(), "eng")
+        page = job.SideResult(
+            1, pages.Mode.LINEART, "otsu", Path(self.tmp.name) / "0001.tif", recipe
+        )
+        return mock.patch.object(job, "assemble", return_value=job.Assembled([page]))
+
     def test_scanned_sides_are_kept_when_the_pdf_cannot_be_written(self):
         scanner = Scanner(HOSTID, sheets=[(side(marked("ALPHA")), side(None))])
         out_dir = Path(self.tmp.name) / "pdfs"
         with (
+            self.one_page_made(),
             mock.patch.object(job.pdf, "write", side_effect=OSError("disk full")),
             self.assertRaisesRegex(sane.ScanError, "disk full") as raised,
         ):
@@ -358,14 +366,16 @@ class WifiTest(unittest.TestCase):
         self.assertIn(f"The scanned sides are in {kept}", str(raised.exception))
         self.assertEqual(len(list(kept.glob("page*.tif"))), 2)
 
-    @unittest.skipUnless(shutil.which(pages.TESSERACT), "needs Tesseract")
     def test_scanned_sides_survive_an_unwritable_out_dir(self):
         scanner = Scanner(HOSTID, sheets=[(side(marked("ALPHA")), side(None))])
         out_dir = Path(self.tmp.name) / "pdfs"
         out_dir.mkdir()
         out_dir.chmod(0o500)
         try:
-            with self.assertRaises(sane.ScanError) as raised:
+            with (
+                self.one_page_made(),
+                self.assertRaises(sane.ScanError) as raised,
+            ):
                 self.run_job(scanner)
         finally:
             out_dir.chmod(0o700)

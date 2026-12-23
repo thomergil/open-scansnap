@@ -209,8 +209,15 @@ scans use that resolution. Each side must fit in one 16 MB transfer.
 ## Tests
 
 ```sh
-uv run python -m unittest discover -s tests
+uv run pytest                              # everything, about 80 s on 16 cores
+uv run pytest tests/test_files.py          # one module
+uv run pytest -k dutch_letter              # the tests with this in their names
 ```
+
+pytest-xdist runs the tests at once, but those of the fake scanner one after
+another: it needs the iX500's own ports. For a pip install, first run
+`.venv/bin/pip install --require-hashes --only-binary :all: -r requirements-test.txt`,
+then `.venv/bin/python -m pytest`.
 
 `tests/fake_ix500.py` emulates Wi-Fi firmware on localhost for SANE tests
 without hardware. Tests report missing prerequisites and skip. Wi-Fi tests

@@ -20,3 +20,4 @@ samples/
 *.pfx
 *.key
 .release-signing.yaml
+.pytest_cache/
