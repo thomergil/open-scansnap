@@ -410,6 +410,7 @@ class ReviewWindowTest(Offscreen):
 
         self.update(fail)
         self.assertIn("No space left", self.window.status.stringValue())
+        self.assertIn("No space left", self.window.status.toolTip())
         self.assertEqual(self.window.changes(), {1: "gray"})
 
     def test_every_page_left_out_is_refused_before_any_work(self):

@@ -5,6 +5,7 @@ Every failure arrives as a sane.ScanError whose message says what happened
 and, once sheets have gone through the scanner, where their sides are.
 """
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -333,7 +334,8 @@ def _finish(
                     with logs.timed(log, "writing the PDF"):
                         make_pdf(assembled.pages, path)
                 except BaseException:
-                    path.unlink()
+                    with contextlib.suppress(OSError):  # the first error is told
+                        path.unlink()
                     raise
                 log.info("saved %s: %d pages", path, len(assembled.pages))
                 if keep is not None:
