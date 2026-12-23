@@ -11,7 +11,7 @@ Scan from a ScanSnap on your Mac over Wi-Fi or USB without ScanSnap Home.
 ## Features
 
 - Create one searchable PDF per batch in the background while the next sheets scan.
-- Crop and turn pages upright, deskew by text, drop blank sides, and keep color where present. Store text pages in black and white.
+- Crop and turn pages upright, deskew by text, drop blank sides, and keep color where present. Store text pages in black and white, or in gray where that would lose words or a picture.
 - By default, remove show-through from gray and color pages and clean up
   fold shadows. Black-and-white conversion drops faint show-through.
 - Detect each page’s language among 36 bundled languages.
@@ -91,7 +91,7 @@ The app bundles this free software.
   Open ScanSnap adds ScanSnap Wi-Fi support to SANE’s fujitsu backend.
 - **Text recognition** — [Tesseract](https://github.com/tesseract-ocr/tesseract)
   with [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast),
-  [Leptonica](http://www.leptonica.org/) for text skew measurement,
+  [Leptonica](http://www.leptonica.org/) for measuring text skew and finding pictures,
   [OCRmyPDF](https://github.com/ocrmypdf/OCRmyPDF), and
   [py3langid](https://github.com/adbar/py3langid).
 - **Images and PDFs** — [Pillow](https://python-pillow.org/),

@@ -32,6 +32,24 @@ class FindSkewTest(unittest.TestCase):
         self.assertLess(skew.confidence, 3)
 
 
+@unittest.skipUnless(bundle.leptonica(), "needs Leptonica")
+class HalftoneMaskTest(unittest.TestCase):
+    def test_a_picture_is_marked_and_lines_of_print_are_not(self):
+        ink = lines(0)[::2, ::2]
+        ink[:] = False
+        ink[100:1000:20, 100:1100:3] = True  # rows of thin strokes
+        picture = (slice(1100, 1400), slice(300, 800))
+        ink[picture] = np.random.default_rng(0).random((300, 500)) < 0.9
+        ink[1100:1400, 300:500] = True  # its shadows are solid
+        mask = leptonica.halftone_mask(ink)
+        self.assertEqual(mask.shape, ink.shape)
+        self.assertGreater(mask[picture].mean(), 0.95)
+        self.assertLess(mask[:1050].mean(), 0.01)
+
+    def test_a_page_too_small_to_hold_a_picture(self):
+        self.assertFalse(leptonica.halftone_mask(np.ones((50, 50), dtype=bool)).any())
+
+
 class MissingTest(unittest.TestCase):
     def test_without_leptonica_says_what_to_install(self):
         leptonica._library.cache_clear()

@@ -43,7 +43,7 @@ SIDES_PREFIX = "openscansnap-sides-"
 SIDES_PER_SHEET = 2  # sane.SCAN_OPTIONS scans both sides of every sheet
 FULL_TURN = 360  # degrees
 BLANK = "blank"  # SideResult.method for a side dropped as blank
-# zlib level (0-9) for paint PNGs, which are mostly transparent. A letter
+# zlib level (0-9) for paint PNGs, which are mostly transparent. A US Letter
 # side with 2% painted saves in 0.05 s at 46 kB. Same tradeoff as review.py.
 PNG_COMPRESSION = 6
 
@@ -587,6 +587,14 @@ def measure_sheet(
         ]
     else:
         both = [SheetSide(image) for image in images]
+    detections = [pages.Detection(side.deciding, dpi) for side in both]
+    told = [language_of(side, options, installed) for side in detections]
+    side_languages = [language or languages.FALLBACK for language in told]
+    turns: list[int | None] = [None] * len(both)
+    if options.upright and len(both) == SIDES_PER_SHEET:
+        turns = sheet_turns(detections, side_languages)
+    elif options.upright:  # one-sided sheet
+        turns = [pages.orientation(detections[0], side_languages[0]) or 0]
     # Measure text tilt whenever the scan crops. Edge-based straightening is
     # only approximate, because edges can run off the scan or blend into
     # the backing. The tilt is measured in every mode so the recipe has it
@@ -597,18 +605,11 @@ def measure_sheet(
         if not options.straighten:
             continue
         with logs.for_side(side_number):
-            tilt = text_turn(both[index].deciding)
+            # lines of text on a sideways sheet run down the scan
+            tilt = text_turn(pages.turned(both[index].deciding, turns[index] or 0))
         if tilt is not None:
             tilts[index] = tilt
             both[index] = levelled(both[index], tilt, settings, dpi)
-    detections = [pages.Detection(side.deciding, dpi) for side in both]
-    told = [language_of(side, options, installed) for side in detections]
-    side_languages = [language or languages.FALLBACK for language in told]
-    turns: list[int | None] = [None] * len(both)
-    if options.upright and len(both) == SIDES_PER_SHEET:
-        turns = sheet_turns(detections, side_languages)
-    elif options.upright:  # one-sided sheet
-        turns = [pages.orientation(detections[0], side_languages[0]) or 0]
     return [
         Measured(
             side,

@@ -2,6 +2,7 @@
 __pycache__/
 *.pyc
 .venv/
+.pytest_cache/
 # SANE source (its own git repository, branch vens) and its build
 sane-backends/
 sane-prefix/
@@ -20,4 +21,3 @@ samples/
 *.pfx
 *.key
 .release-signing.yaml
-.pytest_cache/

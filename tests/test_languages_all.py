@@ -140,6 +140,7 @@ class AllLanguagesTest(unittest.TestCase):
         for source in (bundled_tessdata(), homebrew):
             for data in source.glob("*.traineddata"):
                 (tessdata / data.name).symlink_to(data)
+        (tessdata / "configs").symlink_to(homebrew / "configs")  # tsv output
         patcher = mock.patch.dict(os.environ, {"TESSDATA_PREFIX": str(tessdata)})
         patcher.start()
         self.addCleanup(patcher.stop)

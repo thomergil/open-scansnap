@@ -14,12 +14,11 @@ APPKIT = importlib.util.find_spec("AppKit") is not None
 @unittest.skipUnless(APPKIT, "needs PyObjC (macOS)")
 class AboutPanelTest(Offscreen):
     def test_app_identity_and_both_buttons(self):
-        from AppKit import NSApplication, NSApplicationActivationPolicyProhibited
+        from AppKit import NSApplication
 
         from openscansnap import aboutpanel
 
         app = NSApplication.sharedApplication()
-        app.setActivationPolicy_(NSApplicationActivationPolicyProhibited)
         panel = aboutpanel.AboutPanel.alloc().init()
         window = panel.window
         window.setAlphaValue_(0)

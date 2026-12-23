@@ -26,7 +26,17 @@ def assert_nothing_on_screen(test: unittest.TestCase) -> None:
 
 class Offscreen(unittest.TestCase):
     """A test case whose windows must stay off the screen: checked when the
-    test ends, before its cleanups could hide a window it showed."""
+    test ends, before its cleanups could hide a window it showed. AppKit would
+    otherwise also put each test process in the Dock."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        from AppKit import NSApplication, NSApplicationActivationPolicyProhibited
+
+        NSApplication.sharedApplication().setActivationPolicy_(
+            NSApplicationActivationPolicyProhibited
+        )
 
     def tearDown(self):
         assert_nothing_on_screen(self)

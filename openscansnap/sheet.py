@@ -8,9 +8,12 @@ statistically, so nothing depends on its size or on which way it was fed:
    sheet, so the scan's first and last rows show its level and noise. A
    scanner without overscan (the S1500 with stock SANE) starts and ends the
    scan at the paper, so backing shows only beside a sheet narrower than the
-   scan window; then the first and last columns are used instead. Paper is
-   brighter than every backing tone. The paper level is the median of the
-   pixels above that threshold.
+   scan window; then the first and last columns are used instead. A sheet
+   that runs past one end of the scan leaves the other end to measure. Paper
+   is brighter than every backing tone. Colored pixels count as paper too,
+   however dark: the backing and the shadows on it are gray, so color is on
+   the sheet. The paper level is the median of the pixels
+   brighter than the backing.
 2. From each side, sample lines every SAMPLE_MM inward. On each, the edge is
    where the first rise from the backing to paper brightness crosses half
    way between the two levels, to a fraction of a pixel: the usual position
@@ -32,14 +35,15 @@ import logging
 from dataclasses import dataclass
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageChops
 from scipy import ndimage
 from scipy.stats import theilslopes
+from skimage.color import rgb2lab
 
 log = logging.getLogger(__name__)
 
 MM_PER_INCH = 25.4
-SAMPLE_MM = 0.7  # between sample lines: several hundred per side on a letter
+SAMPLE_MM = 0.7  # between sample lines: several hundred per side of US Letter
 BORDER_MM = 0.35  # the first and last rows, all backing
 RUN_MM = 0.25  # paper brightness must last this long (not a speck)
 SMOOTHING_PX = 1.0  # Gaussian sigma against sensor noise
@@ -62,14 +66,22 @@ FOUND_SHARE = 0.5
 # fitted through them is at most this. Measured on 736 edges of 27 iX500 scans
 # (2026-11-23): real edges at most 3.5 mm, the most on a wavy trailing edge;
 # where paper is barely brighter than the backing, samples find paper at
-# random depths, 10 mm and more (an off-white letter's left side: 18 mm, its
-# fitted line turned 2.3 degrees). The cutoff lies in that gap.
+# random depths, 10 mm and more (one 18 mm, its fitted line turned
+# 2.3 degrees). The cutoff lies in that gap.
 EDGE_SCATTER_MM = 6.0
 # The smallest sheet the iX500 and the S1500 feed, in both directions (PFU's
 # specifications for both). Opposite edges closer than this are not a
-# sheet's: on green card stock, darker than the S1500's backing, a bright
-# stripe 1.8 mm wide was all that read as paper (2026-12-15).
+# sheet's: a sheet can be darker than the backing but for a small area, 1.8 mm
+# wide on one S1500 scan (2026-12-15).
 SMALLEST_SHEET_MM = 50.8
+# CIELAB chroma C* (distance from gray, in perceptual units) from which a
+# pixel, or the median of a mark of ink, is colored: above the most measured
+# on the iX500 without color by about one just-noticeable difference (CIE
+# delta E 2.3). Without: black print, creases and show-through 8 at most
+# (2026-11-22), backing and the sheet's shadow on it 6 (476 edges,
+# 2026-12-23). Colored ink measured 12.5 and up.
+COLORED_CHROMA = 10
+WHITE = 255
 SIDES = ("top", "bottom", "left", "right")
 # With backing only beside the sheet, the scan starts and ends at the paper,
 # so these sides have no visible edge.
@@ -162,7 +174,7 @@ def turned_level(sheet: Image.Image, tilt: float, band: int) -> Image.Image:
     the turned sheet: its edges stay on the image's border, where the page
     decisions look for the scanner's edge shadow and a printer's color
     strips. That costs (half the side) x tan(tilt) off each side: 0.7 mm at
-    0.3 degrees on a letter page, but 7 mm at 3 degrees (a crooked copy).
+    0.3 degrees on a US Letter page, but 7 mm at 3 degrees.
     No more than band pixels (the edge band, pages.edge_band) come off a
     side, so print near the edge stays; the corners left over are filled
     with the sheet's paper."""
@@ -233,9 +245,24 @@ def find_edges(
 
 
 def _gray(image: Image.Image) -> np.ndarray:
-    return ndimage.gaussian_filter(
-        np.asarray(image.convert("L"), dtype=np.float64), SMOOTHING_PX
-    )
+    """image in gray, what is colored as bright as white paper."""
+    gray = np.array(image.convert("L"), dtype=np.float64)
+    gray[_colored(image.convert("RGB"))] = WHITE
+    return ndimage.gaussian_filter(gray, SMOOTHING_PX)
+
+
+def _colored(image: Image.Image) -> np.ndarray:
+    """Which pixels of an RGB image are colored."""
+    found = np.zeros((image.height, image.width), dtype=bool)
+    # Only pixels whose channels differ can be; converting those alone takes
+    # a fraction of the time.
+    red, green, blue = image.split()
+    most = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    least = ImageChops.darker(ImageChops.darker(red, green), blue)
+    candidates = np.asarray(ImageChops.subtract(most, least)) >= COLORED_CHROMA // 2
+    lab = rgb2lab(np.asarray(image)[candidates] / np.float32(WHITE))
+    found[candidates] = np.hypot(lab[:, 1], lab[:, 2]) >= COLORED_CHROMA
+    return found
 
 
 def pixels(mm: float, dpi: int) -> int:
@@ -257,15 +284,27 @@ def _backing(
     """Return the backing level and the paper brightness threshold.
 
     Both are measured on the scan's first and last rows, or on its first
-    and last columns when backing_beside is set.
+    and last columns when backing_beside is set; on one end alone when the
+    other has paper on it.
     """
     rows = pixels(BORDER_MM, dpi)
-    ends = gray.T if backing_beside else gray
-    border = np.concatenate([ends[:rows].ravel(), ends[-rows:].ravel()])
-    level, noise = level_and_noise(border)
-    return level, float(
-        np.percentile(border, BACKING_PERCENTILE)
-    ) + NOISE_SIGMAS * noise
+    across = gray.T if backing_beside else gray
+    ends = across[:rows].ravel(), across[-rows:].ravel()
+    darker, brighter = sorted(ends, key=_brightest)
+    if _brightest(brighter) <= _paper_threshold(darker):
+        border = np.concatenate(ends)
+    else:
+        border = darker
+    return level_and_noise(border)[0], _paper_threshold(border)
+
+
+def _brightest(backing: np.ndarray) -> float:
+    return float(np.percentile(backing, BACKING_PERCENTILE))
+
+
+def _paper_threshold(backing: np.ndarray) -> float:
+    """The brightness that no tone of backing reaches."""
+    return _brightest(backing) + NOISE_SIGMAS * level_and_noise(backing)[1]
 
 
 def _edge(

@@ -26,8 +26,7 @@ class ShowThrough(StrEnum):
     """The pages from which show-through (the other side's print showing
     through the paper) is removed. A black and white page's threshold
     already drops faint show-through, and removing it there can take letters
-    lying on the other side's ink (a pen scribble behind a typed page cost
-    an s, a u and i-dots, 2026-11-23)."""
+    lying on the other side's ink (2026-11-23)."""
 
     GRAY_AND_COLOR = "gray-and-color"  # pages stored in gray or color
     EVERY_PAGE = "every-page"

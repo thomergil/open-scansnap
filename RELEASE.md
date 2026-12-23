@@ -8,7 +8,8 @@ Homebrew Python's pyexpat can require symbols missing from macOS 13.
 ## Set up the signing Mac
 
 Install Xcode and its command line tools, Homebrew, GitHub CLI, micromamba,
-Ruff and the [development dependencies](docs/DEVELOPMENT.md#install-macos).
+Ruff, the [development dependencies](docs/DEVELOPMENT.md#install-macos) and the
+[test tools](docs/DEVELOPMENT.md#tests).
 Sign in with `gh auth login`. Use a GitHub account with write access to
 `thomergil/open-scansnap` and `thomergil/homebrew-tap`.
 
@@ -83,7 +84,6 @@ done
 (cd "$languages" && grep -v '^#' "$list" | shasum -a 256 -c -)
 ruff check .
 ruff format --check .
-.venv/bin/python -m pip install -q --require-hashes --only-binary :all: -r requirements-test.txt
 .venv/bin/python -m pytest
 ```
 

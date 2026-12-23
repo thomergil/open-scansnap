@@ -247,8 +247,8 @@ class _UDP(socketserver.ThreadingUDPServer):
     daemon_threads = True
 
 
-# How often a server looks whether to stop: at socketserver's 0.5 s, stopping
-# the three took a second of every test
+# Seconds between a server's checks for shutdown. With socketserver's 0.5 s,
+# stopping the servers added about a second to each test that uses them.
 STOP_POLL_SECONDS = 0.01
 
 

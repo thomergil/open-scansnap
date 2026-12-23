@@ -284,7 +284,7 @@ MODELS = {
         # S1500M over USB with Homebrew's SANE (2026-12-13): each scan
         # spans 876 mm unless --ald enables automatic length detection.
         # With --ald the scan starts on paper and ends a few mm past it.
-        # --swcrop cut 4.7 mm off a Letter front and 25 mm off the back.
+        # --swcrop cut 4.7 mm off a front's top and 25 mm off a back's bottom.
         Model("ScanSnap S1500", ("--ald=yes",), backing_beside=True),
         # over Wi-Fi with this project's SANE: its scan shows the backing
         # before and after the sheet

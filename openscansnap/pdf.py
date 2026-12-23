@@ -6,6 +6,7 @@ from pathlib import Path
 import img2pdf
 import ocrmypdf
 
+from . import ocrboxes
 from .options import Options
 from .pages import Mode, Page
 
@@ -46,6 +47,7 @@ def write(pages: list[Path], path: Path, options: Options) -> None:
             assembled,
             path,
             language=options.languages,
+            plugins=[ocrboxes.__name__],
             output_type="pdf",
             optimize=1,
             progress_bar=False,

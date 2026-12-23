@@ -18,14 +18,15 @@ The scan settings control which steps run.
    `sane-backends/` adds Wi-Fi for the iX500.
 2. **`openscansnap.sheet`** samples visible edges every 0.7 mm and fits lines
    with Theil–Sen. It uses the tilt and outline to straighten and crop either
-   feed orientation. On the S1500, only the side edges show backing, so
-   the crop keeps the full length. It ignores edges with scatter over 6 mm
-   (`sheet.EDGE_SCATTER_MM`), and opposite edges closer together than the
+   feed orientation. Colored edges count as paper. On the S1500, only the side
+   edges show backing, so the crop keeps the full length. It ignores edges with
+   scatter over 6 mm (`sheet.EDGE_SCATTER_MM`), and opposite edges closer together than the
    smallest sheet the scanner feeds (`sheet.SMALLEST_SHEET_MM`).
 3. **`openscansnap.showthrough`** removes show-through by mirroring and aligning
-   the other side. Leptonica’s `pixFindSkew` through ctypes measures text skew on
-   the cleaned side. After leveling by text, crop to the largest upright
-   rectangle inside the image, up to 3 mm per side. A side without text keeps
+   the other side. A mark behind a large dark area stays unless that area shows
+   around it too. Leptonica’s `pixFindSkew` through ctypes measures text skew on
+   the cleaned side, turned upright. After leveling by text, crop to the largest
+   upright rectangle inside the image, up to 3 mm per side. A side without text keeps
    the edge-based rotation. `openscansnap.pages` makes storage decisions from
    the cleaned `job.SheetSide`. By default, black-and-white conversion takes ink
    from the raw side and thresholds out faint show-through. Photo mode skips
@@ -33,20 +34,27 @@ The scan settings control which steps run.
 4. **`openscansnap.pages`** decides per side:
    - Drop a side with no marks clearly darker than paper, or with only faint
      marks that read better mirrored in Tesseract or cover less than a fifth
-     of the side when unreadable. Keep any side with colored ink.
+     of the side when unreadable. Keep any side with colored ink or a colored fill.
    - In Automatic language mode, use Tesseract for script and py3langid for
-     language. Apply Tesseract’s proposed orientation only if the text reads
-     better after turning.
-   - Keep color if ink has CIELAB chroma (for example, a pen stroke or stamp)
-     or the page as a whole is colorful (for example, a photo). For mostly
+     the language of each paragraph. Treat text as Latin unless more reads in
+     the other script’s languages than in English. Apply Tesseract’s proposed
+     orientation only if more characters read as level lines after turning.
+   - Keep color if ink or a fill has a CIELAB chroma of at least 10
+     (`sheet.COLORED_CHROMA`; for example, a pen stroke, a stamp, or a pale
+     highlighted area); a fill must also differ from the paper’s own tint. Also keep
+     color if the page as a whole is colorful (for example, a photo). For mostly
      paper gray or color pages, divide out the paper’s tint and shading.
    - Otherwise use Otsu’s threshold on the scanned or background-normalized
      image, whichever Tesseract reads best. Clear marks touching the paper edge
      within 3 mm of it, such as shadows and dust. Use grayscale if neither
-     yields readable text, as with a photo. Store black and white at twice the
-     color and gray resolution to keep letter edges smooth.
+     yields readable text, as with a photo, if the threshold loses words on
+     a shaded box (`openscansnap.shading`), or if a picture sits among the text
+     (`openscansnap.pictures`). In Black and white mode, draw such boxes with
+     a threshold of their own. Store black and white at twice the color and gray
+     resolution to keep letter edges smooth.
 5. **OCRmyPDF** adds searchable text. Black-and-white pages use lossless CCITT G4.
-   Gray and color pages use JPEG.
+   Gray and color pages use JPEG. `openscansnap.ocrboxes`, its plugin, lets
+   Tesseract read the words on shaded boxes.
 
 If scanning fails mid-batch, the PDF contains completed sides and the app
 reports the interruption. If the PDF cannot be written, the app reports where
@@ -99,7 +107,7 @@ menu bar app. [uv](https://docs.astral.sh/uv/)
 
 For a hash-pinned pip install, use the commands below. In later commands,
 replace `uv run open-scansnap` with `.venv/bin/python -m openscansnap` and
-`uv run python` with `.venv/bin/python`.
+`uv run pytest` with `.venv/bin/python -m pytest`.
 
 ```sh
 python3.13 -m venv .venv
@@ -107,7 +115,9 @@ python3.13 -m venv .venv
 ```
 
 The app build uses `requirements.txt`, generated from `requirements.in` by
-`pip-compile`. Add new dependencies to `requirements.in` and `pyproject.toml`.
+`pip-compile`. Add new dependencies to `requirements.in` and `pyproject.toml`,
+and new test tools to `requirements-test.in` and the `dev` group in
+`pyproject.toml`.
 
 ## Set up
 
@@ -181,7 +191,8 @@ newer firmware. Use ScanSnap Home to update it.
 The menu writes `~/.config/open-scansnap/config.toml`. Defaults are in
 `openscansnap/defaults.toml`.
 
-- **Scan mode** — Automatic chooses black and white, gray, or color per page.
+- **Scan mode** — Automatic chooses black and white, gray, or color per page:
+  the smallest that keeps the page's color, words and pictures.
   Fixed modes are Black and white document, Gray document, and Color document.
   Photo keeps color and skips blank-page removal, show-through removal, and
   cleanup. As scanned keeps the original image uncropped and unturned.
@@ -203,21 +214,22 @@ The app reports missing data before scanning moves any paper.
 
 ## Limits
 
-Only the iX500 has been tested. It sends 300 dpi color JPEG over Wi-Fi, so
+Only the iX500 and, over USB, the S1500M have been tested. The iX500 sends 300 dpi color JPEG over Wi-Fi, so
 scans use that resolution. Each side must fit in one 16 MB transfer.
 
 ## Tests
 
 ```sh
-uv run pytest                              # everything, about 80 s on 16 cores
+uv run pytest                              # everything, about 80 s on 16 cores;
+                                           # minutes more with private samples
 uv run pytest tests/test_files.py          # one module
-uv run pytest -k dutch_letter              # the tests with this in their names
+uv run pytest -k show_through              # the tests with this in their names
 ```
 
 pytest-xdist runs the tests at once, but those of the fake scanner one after
-another: it needs the iX500's own ports. For a pip install, first run
-`.venv/bin/pip install --require-hashes --only-binary :all: -r requirements-test.txt`,
-then `.venv/bin/python -m pytest`.
+another: it needs the iX500's own ports. `uv run` installs the test tools. For
+a pip install, run
+`.venv/bin/pip install --require-hashes --only-binary :all: -r requirements-test.txt`.
 
 `tests/fake_ix500.py` emulates Wi-Fi firmware on localhost for SANE tests
 without hardware. Tests report missing prerequisites and skip. Wi-Fi tests

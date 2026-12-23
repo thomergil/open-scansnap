@@ -345,13 +345,15 @@ class WifiTest(unittest.TestCase):
         self.assertIsNone(scanner.holder)
 
     def one_page_made(self):
-        """job.assemble making one page at once: for tests of what follows."""
+        """Patch job.assemble to return one page without processing the sides,
+        for tests of the steps after it."""
         recipe = job.Recipe(None, None, None, config.default_options(), "eng")
         page = job.SideResult(
             1, pages.Mode.LINEART, "otsu", Path(self.tmp.name) / "0001.tif", recipe
         )
         return mock.patch.object(job, "assemble", return_value=job.Assembled([page]))
 
+    @unittest.skipUnless(shutil.which(pages.TESSERACT), "needs Tesseract")
     def test_scanned_sides_are_kept_when_the_pdf_cannot_be_written(self):
         scanner = Scanner(HOSTID, sheets=[(side(marked("ALPHA")), side(None))])
         out_dir = Path(self.tmp.name) / "pdfs"
@@ -366,6 +368,7 @@ class WifiTest(unittest.TestCase):
         self.assertIn(f"The scanned sides are in {kept}", str(raised.exception))
         self.assertEqual(len(list(kept.glob("page*.tif"))), 2)
 
+    @unittest.skipUnless(shutil.which(pages.TESSERACT), "needs Tesseract")
     def test_scanned_sides_survive_an_unwritable_out_dir(self):
         scanner = Scanner(HOSTID, sheets=[(side(marked("ALPHA")), side(None))])
         out_dir = Path(self.tmp.name) / "pdfs"
@@ -374,7 +377,7 @@ class WifiTest(unittest.TestCase):
         try:
             with (
                 self.one_page_made(),
-                self.assertRaises(sane.ScanError) as raised,
+                self.assertRaisesRegex(sane.ScanError, "Permission denied") as raised,
             ):
                 self.run_job(scanner)
         finally:

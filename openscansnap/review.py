@@ -44,7 +44,7 @@ SIDES, PAGES, THUMBS, PAINT = "sides", "pages", "thumbs", "paint"
 SIDE_NAME, THUMB_NAME = "{:04d}.png", "{:04d}.png"
 NEW_PREFIX = ".new-"  # being written or removed: not a scan in the store
 THUMB_PIXELS = 240  # the longer side of a thumbnail
-# Lossless and fast enough: 6.6 MB and 0.4 s for a 300 dpi letter side
+# Lossless and fast enough: 6.6 MB and 0.4 s for a 300 dpi US Letter side
 # (measured on the iX500, 2026-11-23); zlib's level, 0-9
 PNG_COMPRESSION = 6
 # The most room one side takes in the store (its lossless side, page and

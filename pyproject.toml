@@ -30,7 +30,8 @@ dev = ["pytest", "pytest-xdist"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-# 12: more take no less time, as the fake scanner's tests run one after another
+# More workers than this do not shorten the run: the fake scanner's tests run
+# one after another and take most of it.
 addopts = "--numprocesses=auto --maxprocesses=12 --dist=loadgroup"
 
 [build-system]
