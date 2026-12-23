@@ -69,9 +69,10 @@ TOGETHER = {
 
 
 def bundled_tessdata() -> Path | None:
-    """The build's cache of the bundled language data, if it is there."""
+    """The build's cache of the bundled language data, if it is complete."""
     cache = ROOT / "build" / "cache" / f"tessdata-{languagelist.commit()}"
-    return cache if cache.is_dir() else None
+    complete = all((cache / name).is_file() for name in languagelist.data_files())
+    return cache if complete else None
 
 
 def page(text: str) -> Image.Image:
@@ -137,9 +138,8 @@ class AllLanguagesTest(unittest.TestCase):
             / "share"
             / "tessdata"
         )
-        for source in (bundled_tessdata(), homebrew):
-            for data in source.glob("*.traineddata"):
-                (tessdata / data.name).symlink_to(data)
+        for name in languagelist.data_files():
+            (tessdata / name).symlink_to(bundled_tessdata() / name)
         (tessdata / "configs").symlink_to(homebrew / "configs")  # tsv output
         patcher = mock.patch.dict(os.environ, {"TESSDATA_PREFIX": str(tessdata)})
         patcher.start()
