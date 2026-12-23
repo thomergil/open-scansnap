@@ -385,7 +385,7 @@ class ReviewWindow(NSObject):
             self.table.selectRowIndexes_byExtendingSelection_(
                 NSIndexSet.indexSetWithIndex_(0), False
             )
-            self.status.setStringValue_(TEXT["shown"])
+            self.put_status(TEXT["shown"])
         if self.closed:
             self.window.center()
         self.closed = False
@@ -648,18 +648,25 @@ class ReviewWindow(NSObject):
             self.show_image(made.page or self.scan.side_image(done.side))
             report = TEXT["previewed"]
         if done.reports:
-            self.status.setStringValue_(report)
+            self.put_status(report)
 
     @objc.python_method
     def show_image(self, path) -> None:
         self.preview.setImage_(NSImage.alloc().initWithContentsOfFile_(str(path)))
 
     @objc.python_method
+    def put_status(self, text: str) -> None:
+        """Put text in the status line, and in its tooltip: the line cuts off
+        what does not fit, such as the paths in an error."""
+        self.status.setStringValue_(text)
+        self.status.setToolTip_(text)
+
+    @objc.python_method
     def show_status(self, text: str) -> None:
         """Show text in the status line below the preview, unless an update
         runs: its status stays there."""
         if self.updating is None:
-            self.status.setStringValue_(text)
+            self.put_status(text)
 
     @objc.python_method
     def pages(self) -> int:
@@ -745,7 +752,7 @@ class ReviewWindow(NSObject):
         if self.previewing is not None:  # the status line is the update's now
             self.previewing = replace(self.previewing, reports=False)
         self.busy(True)
-        self.status.setStringValue_(TEXT["updating"])
+        self.put_status(TEXT["updating"])
         self.timer = NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats_(
             CHECK_SECONDS, self, "check:", None, True
         )
@@ -756,7 +763,7 @@ class ReviewWindow(NSObject):
             return
         if not self.updating.done():
             progress = self.progress
-            self.status.setStringValue_(
+            self.put_status(
                 TEXT["updating_step"].format(step=progress[0], steps=progress[1])
                 if progress
                 else TEXT["updating"]
@@ -771,17 +778,15 @@ class ReviewWindow(NSObject):
             return
         error = done.exception()
         if isinstance(error, job.PdfSaved):  # the changes stay, to update again
-            self.status.setStringValue_(TEXT["behind"])
+            self.put_status(TEXT["behind"])
             return
         if error is not None:
-            self.status.setStringValue_(
-                TEXT["failed"].format(error=job.describe(error))
-            )
+            self.put_status(TEXT["failed"].format(error=job.describe(error)))
             return
         if not self.load(self.scan):
-            self.status.setStringValue_(TEXT["behind"])
+            self.put_status(TEXT["behind"])
             return
-        self.status.setStringValue_(TEXT["updated"].format(name=done.result().name))
+        self.put_status(TEXT["updated"].format(name=done.result().name))
 
     @objc.python_method
     def told(self, step: int, steps: int) -> None:

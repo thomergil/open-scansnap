@@ -44,7 +44,7 @@ SIDES, PAGES, THUMBS, PAINT = "sides", "pages", "thumbs", "paint"
 SIDE_NAME, THUMB_NAME = "{:04d}.png", "{:04d}.png"
 NEW_PREFIX = ".new-"  # being written or removed: not a scan in the store
 THUMB_PIXELS = 240  # the longer side of a thumbnail
-# Lossless and fast enough: 6.6 MB and 0.4 s for a 300 dpi letter side
+# Lossless and fast enough: 6.6 MB and 0.4 s for a 300 dpi US Letter side
 # (measured on the iX500, 2026-11-23); zlib's level, 0-9
 PNG_COMPRESSION = 6
 # The most room one side takes in the store (its lossless side, page and
@@ -286,12 +286,11 @@ class Store:
 
     def prune(self) -> None:
         """Remove every scan but those held and the latest whose PDF may
-        still be there, and what a crash left half written; and the files
-        files.replace_with left beside any scan's PDF when interrupted. Only
-        the store's own folders go, never through a link, and never one
-        whose record cannot be read (a later version of the app may read
-        it); what cannot be removed is logged and left. The PDFs are looked
-        at outside the lock: a slow drive does not hold up hold."""
+        still be there, and what a crash left half written. Only the store's
+        own folders go, never through a link, and never one whose record
+        cannot be read (a later version of the app may read it); what cannot
+        be removed is logged and left. The PDFs are looked at outside the
+        lock: a slow drive does not hold up hold."""
         scans = self.scans()
         present = {scan.name for scan in scans if pdf_may_exist(scan.pdf)}
         with self._lock:
@@ -311,16 +310,6 @@ class Store:
                         doomed.append(trash)
                 except OSError as e:
                     log.warning("cannot remove the review of %s: %s", folder.name, e)
-        for scan in scans:
-            if checked_pdf(scan.pdf) is None:
-                continue
-            try:
-                for leftover in files.leftovers(scan.pdf):
-                    leftover.unlink()
-            except OSError as e:
-                log.warning(
-                    "cannot clear what was left beside %s: %s", scan.pdf.name, e
-                )
         for trash in doomed:
             shutil.rmtree(
                 trash,
@@ -342,7 +331,9 @@ class Store:
         the previous PDF. Update the record after the PDF is saved.
 
         Raises sane.ScanError, leaving the PDF unchanged, when the PDF was
-        moved or deleted, no page would remain, or building fails. Raises
+        moved or deleted, no page would remain, or building fails. If the
+        replace lost the old PDF and could not put it back, the message
+        says where to look for both (files.replace_with). Raises
         job.PdfSaved when the PDF was updated but the record was not."""
         changed = ", ".join(
             f"side {n}: {recipe.options.mode}"

@@ -5,7 +5,7 @@ import shutil
 import tempfile
 import threading
 import unittest
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from pathlib import Path
 from unittest import mock
 
@@ -98,6 +98,11 @@ class ReviewWindowTest(Offscreen):
         """Return side number's recipe stored as gray."""
         return self.scan.scan_recipes[number - 1].stored_as(ScanMode.GRAY)
 
+    def pages_made(self) -> list:
+        """The calls that made pages, once every page asked for is made."""
+        wait(self.window.making.values())
+        return self.preview.call_args_list
+
     def select(self, *rows):
         from AppKit import NSMutableIndexSet
 
@@ -150,7 +155,7 @@ class ReviewWindowTest(Offscreen):
         self.assertEqual(self.window.table.selectedRow(), 1)  # Focus on side 2.
         self.choose(ScanMode.GRAY)
         self.assertEqual(
-            self.preview.call_args_list,
+            self.pages_made(),
             [
                 mock.call(self.scan, 2, self.gray(2)),
                 mock.call(self.scan, 1, self.gray(1)),
@@ -262,7 +267,7 @@ class ReviewWindowTest(Offscreen):
             self.window.previewing.made.result()
             self.window.previewCheck_(None)
             self.select(2)  # no change on it, and blank: shown as scanned
-        self.assertEqual(self.preview.call_count, 2)  # Once each, no repeats.
+        self.assertEqual(len(self.pages_made()), 2)  # Once each, no repeats.
         self.assertEqual(
             shown.call_args_list,
             [
@@ -410,6 +415,7 @@ class ReviewWindowTest(Offscreen):
 
         self.update(fail)
         self.assertIn("No space left", self.window.status.stringValue())
+        self.assertIn("No space left", self.window.status.toolTip())
         self.assertEqual(self.window.changes(), {1: "gray"})
 
     def test_every_page_left_out_is_refused_before_any_work(self):

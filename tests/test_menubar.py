@@ -18,15 +18,6 @@ from openscansnap.options import Quality, ScanMode, ShowThrough
 APPKIT = importlib.util.find_spec("AppKit") is not None
 
 
-def setUpModule():
-    if APPKIT:  # drawing with AppKit would otherwise put Python in the Dock
-        from AppKit import NSApplication, NSApplicationActivationPolicyProhibited
-
-        NSApplication.sharedApplication().setActivationPolicy_(
-            NSApplicationActivationPolicyProhibited
-        )
-
-
 @unittest.skipUnless(APPKIT, "needs PyObjC (macOS)")
 class MenuBarTest(Offscreen):
     def setUp(self):
@@ -472,6 +463,14 @@ class SettingsMenuTest(Offscreen):
             str(self.bar.status_line.title()), menubar.describe(Snapshot())[0]
         )
 
+    def test_the_window_gives_a_long_error_whole_in_a_tooltip(self):
+        error = "Look in " + "/a/long/folder" * 20
+        self.watcher.snapshot = Snapshot(State.READY, failure=error)
+        self.bar.refresh_(None)
+        self.assertIn(error, self.bar.window_detail.toolTip())
+        # the app is mostly in the background, where tooltips are off by default
+        self.assertTrue(self.bar.window.allowsToolTipsWhenApplicationIsInactive())
+
     def test_unchanged_scanner_state_skips_the_menu_update(self):
         with mock.patch.object(self.bar, "status_line") as status:
             self.watcher.snapshot = Snapshot(state=State.READY)
@@ -779,7 +778,8 @@ class SettingsMenuTest(Offscreen):
         self.assertFalse(self.on(self.bar.languages["eng"]))
 
 
-class AppIconTest(unittest.TestCase):
+@unittest.skipUnless(APPKIT, "needs PyObjC (macOS)")
+class AppIconTest(Offscreen):
     def test_icon_is_drawn_at_full_size(self):
         from openscansnap import appicon
 

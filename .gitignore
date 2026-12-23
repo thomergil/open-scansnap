@@ -2,6 +2,7 @@
 __pycache__/
 *.pyc
 .venv/
+.pytest_cache/
 # SANE source (its own git repository, branch vens) and its build
 sane-backends/
 sane-prefix/
@@ -14,5 +15,9 @@ samples/
 # Local agent sandbox settings
 .safe_code.json
 
-# Release steps: they name private files on the owner's Mac
-RELEASE.md
+# Private signing material
+*.p8
+*.p12
+*.pfx
+*.key
+.release-signing.yaml

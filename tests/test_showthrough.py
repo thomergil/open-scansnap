@@ -49,20 +49,19 @@ class ShowThroughTest(unittest.TestCase):
             result[3000:3040, 300:1200].mean(), 40
         )  # the back's own mark stays
 
-    def test_marker_soaked_through_is_painted_out(self):
-        # a thick marker drawing on the front soaks through almost as dark
+    def test_ink_soaked_through_is_painted_out(self):
+        # a thick line on the front soaks through almost as dark
         front = Image.new("RGB", LETTER, (PAPER,) * 3)
         ImageDraw.Draw(front).ellipse(
             (600, 900, 1800, 2400), outline=(INK,) * 3, width=40
         )
-        back = faint(front, 0.35)  # real marker measured 0.13-0.24 (2026-11-22)
+        back = faint(front, 0.35)  # measured 0.13-0.24 (2026-11-22)
         result = np.asarray(cleaned(back, front).convert("L"), dtype=np.float64)
         self.assertLess((result < PAPER - 10).mean(), 0.0005)
 
     def test_print_a_copy_touches_stays(self):
-        # a pen drawing's copy runs into this side's own letters: one mark,
-        # mostly the faint copy; the letters stay, the copy goes (a drawing
-        # behind a typed page lost a t and an i, 2026-11-23)
+        # a line's copy runs into this side's own letters: one mark,
+        # mostly the faint copy; the letters stay, the copy goes
         front = Image.new("RGB", LETTER, (PAPER,) * 3)
         ImageDraw.Draw(front).ellipse(
             (600, 900, 1800, 2400), outline=(INK,) * 3, width=12
@@ -124,7 +123,7 @@ class ShowThroughTest(unittest.TestCase):
             self.assertIsNone(showthrough.find_paint(side, text_page(), DPI))
 
     def test_print_on_both_sides_stays(self):
-        # a letter printed on both sides, one side's print right behind the
+        # printed on both sides, one side's print right behind the
         # other's and a shade darker: print, not a copy (2026-11-22)
         front = text_page(ink=40)
         back = ImageOps.mirror(text_page(ink=INK))
@@ -142,6 +141,22 @@ class ShowThroughTest(unittest.TestCase):
         result = np.asarray(cleaned(back, front).convert("L"), dtype=np.float64)
         before = np.asarray(back.convert("L"), dtype=np.float64)
         self.assertEqual((result < PAPER - 10).sum(), (before < PAPER - 10).sum())
+
+    def test_writing_behind_a_dark_area_stays(self):
+        # all of it lies on the area, half as dark; nothing of the area shows
+        # around it
+        area = Image.new("RGB", LETTER, (PAPER,) * 3)
+        ImageDraw.Draw(area).rectangle((200, 300, 2300, 2600), fill=(30,) * 3)
+        back = text_page(ink=150)
+        self.assertEqual(
+            np.count_nonzero(np.asarray(cleaned(back, area)) != np.asarray(back)), 0
+        )
+
+    def test_a_dark_area_showing_through_is_painted_out(self):
+        area = Image.new("RGB", LETTER, (PAPER,) * 3)
+        ImageDraw.Draw(area).rectangle((200, 300, 2300, 2600), fill=(30,) * 3)
+        back = cleaned(faint(area, 0.15), area)
+        self.assertGreater(np.asarray(back)[290:2610].min(), PAPER - 5)
 
     def test_sheet_without_show_through_is_unchanged(self):
         front, back = text_page(), Image.new("RGB", LETTER, (PAPER,) * 3)

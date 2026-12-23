@@ -12,12 +12,16 @@ is the other side's print coming through when
 - more of it lies on the other side's ink than off it (a copy sits where its
   original is; real writing that crosses the other side's print covers only
   the crossing), and
+- what surrounds its original comes through around it too: where it is dark
+  enough to show, at least half of it does. Behind a large dark area this
+  side's own marks also lie on the other side's ink; they stay, because the
+  dark area does not show around them, and
 - it is at most COPY_DARKNESS as dark there as the other side's ink (paper
   stops most of the light; print on both sides of a page, one over the
   other, is about equally dark).
 
-Both hold for faint show-through and for dark ink that soaked through (a
-marker). Such marks, with their soft edges, become paper. So does anything
+All hold for faint show-through and for dark ink that soaked through.
+Such marks, with their soft edges, become paper. So does anything
 too faint here to be part of a mark, where the other side has ink.
 
 A copy running into this side's own letters joins them into one mark. Its
@@ -61,6 +65,8 @@ FRINGE_SIGMAS = 2.0
 # How far print's soft edge reaches past its dark core: scanners blur an edge
 # over a fraction of a millimeter (sheet.py); kept with print a copy touched
 PRINT_EDGE_MM = 0.25
+# A mark's surroundings: from its soft edge out to this far
+AROUND_MM = 1.0
 # The other side's darkest ink: this percentile of its ink's darkness, so a
 # few dust specks or noise do not set it
 DARKEST_INK = 99
@@ -140,6 +146,20 @@ def find_paint(side: Image.Image, other: Image.Image, dpi: int) -> Paint | None:
         dark_here = paper - ndimage.mean(here, marks * other_ink, numbers)
         dark_there = other_paper - ndimage.mean(aligned, marks * other_ink, numbers)
     coming_through = (on > size - on) & (dark_here <= COPY_DARKNESS * dark_there)
+    # Paper lets the same share of ink through around a mark as in it. A mark
+    # is this side's own where that would show around it, beyond the paper's
+    # noise, and less than half of it does.
+    around = _surroundings(marks, dpi)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        expected = (
+            dark_here
+            / dark_there
+            * (other_paper - ndimage.mean(aligned, around, numbers))
+        )
+        shown = paper - ndimage.mean(here, around, numbers)
+    coming_through &= ~(
+        (expected > sheet.NOISE_SIGMAS * noise) & (shown < expected / 2)
+    )
     coming_through[0] = False  # the background
     copied = coming_through[marks]
     # A copy touching print joins it into one mark, through its soft edge.
@@ -194,6 +214,17 @@ def find_paint(side: Image.Image, other: Image.Image, dpi: int) -> Paint | None:
     pixels[through, :3] = np.clip(rgb[through], 0, 255).astype(np.uint8)
     pixels[through, 3] = 255
     return Paint(Image.fromarray(pixels, "RGBA"))
+
+
+def _surroundings(marks: np.ndarray, dpi: int) -> np.ndarray:
+    """The number, in marks (0 between them), of the mark each pixel
+    surrounds: the nearest, if it is past the mark's soft edge and within
+    AROUND_MM of it; 0 elsewhere."""
+    distance, nearest = ndimage.distance_transform_edt(marks == 0, return_indices=True)
+    surrounds = (distance > sheet.pixels(PRINT_EDGE_MM, dpi)) & (
+        distance <= sheet.pixels(AROUND_MM, dpi)
+    )
+    return np.where(surrounds, marks[tuple(nearest)], 0)
 
 
 def _paper(gray: np.ndarray) -> tuple[float, float]:

@@ -279,20 +279,21 @@ class StoreTest(StoredScan):
         with self.assertRaises(PermissionError):
             self.keep()
 
-    def test_prune_clears_only_a_remakes_leftovers_beside_the_pdf(self):
+    def test_prune_keeps_a_pdf_left_under_its_staging_name(self):
+        # as 0.1.7 and before could leave it in iCloud Drive: the only copy
         kept = self.keep()
-        stem = kept.pdf.stem
-        leftover = kept.pdf.with_name(f".{stem}-k2j3.pdf")
-        others = [
-            kept.pdf.with_name(name)
-            for name in (".DS_Store", f".{stem}_2-k2j3.pdf", "notes.pdf")
-        ]
-        for path in (leftover, *others):
-            path.write_bytes(b"x")
+        staged = kept.pdf.with_name(f".{kept.pdf.stem}-k2j3.pdf")
+        kept.pdf.rename(staged)
         self.store.prune()
-        self.assertFalse(leftover.exists())
-        self.assertTrue(all(path.exists() for path in others))
-        self.assertEqual(kept.pdf.read_bytes(), b"the first PDF")
+        self.assertTrue(staged.exists())
+
+    def test_prune_keeps_a_staged_pdf_beside_the_pdf(self):
+        kept = self.keep()
+        staged = kept.pdf.with_name(f".{kept.pdf.stem}-k2j3.pdf")
+        staged.write_bytes(b"x")
+        self.store.prune()
+        self.assertTrue(staged.exists())
+        self.assertTrue(kept.pdf.exists())
 
     def test_a_pdf_on_a_drive_not_mounted_is_not_taken_for_deleted(self):
         kept = self.keep()

@@ -39,10 +39,12 @@ def scan(content: np.ndarray, tilt: float, seed: int = 0) -> Image.Image:
     frame[:, :25] = STRIP
     sheet_mask = np.zeros(FRAME[::-1])
     sheet_mask[OFFSET[1] : OFFSET[1] + LETTER[1], OFFSET[0] : OFFSET[0] + LETTER[0]] = 1
-    paper = np.full(FRAME[::-1], float(PAPER))
-    paper[OFFSET[1] : OFFSET[1] + LETTER[1], OFFSET[0] : OFFSET[0] + LETTER[0]] = (
-        content
-    )
+    # the sheet's own tones reach into its soft edge
+    around = [
+        (offset, whole - offset - size)
+        for offset, whole, size in zip(OFFSET[::-1], FRAME[::-1], LETTER[::-1])
+    ]
+    paper = np.pad(content, around, mode="edge")
     shadow_row = OFFSET[1] + LETTER[1]
     frame[shadow_row : shadow_row + 4, OFFSET[0] : OFFSET[0] + LETTER[0]] = SHADOW
     soft = ndimage.gaussian_filter(sheet_mask, SOFT_EDGE_PX)
@@ -120,7 +122,7 @@ class SheetTest(unittest.TestCase):
                 self.assertGreater(content.mean(), 0.9)
 
     def test_a_large_text_turn_cuts_no_more_than_the_band(self):
-        # a crooked copy, 4 degrees: the largest upright rectangle would cut
+        # 4 degrees: the largest upright rectangle would cut
         # 10 mm off each side; print 5 mm from the edge stays
         sheet_image = Image.new("RGB", LETTER, (PAPER,) * 3)
         width, height = LETTER
@@ -189,21 +191,33 @@ class SheetTest(unittest.TestCase):
         self.assertIsNotNone(edges["right"])
 
     def test_backing_beside_a_narrow_sheet_crops_its_sides(self):
-        # A receipt on a scanner without overscan (S1500). The scan starts on
+        # A narrow sheet on a scanner without overscan (S1500). The scan starts on
         # the paper and ends a few millimeters past it, with backing beside
         # it. The trailing edge spans too few sample lines to count as an edge.
         rng = np.random.default_rng(0)
-        width, height, receipt, past = 2550, 4000, 945, 40
+        width, height, narrow, past = 2550, 4000, 945, 40
         gray = np.full((height, width), float(BACKING))
-        left = (width - receipt) // 2
-        gray[: height - past, left : left + receipt] = PAPER
-        gray[500:3000:150, left + 100 : left + receipt - 100] = INK
+        left = (width - narrow) // 2
+        gray[: height - past, left : left + narrow] = PAPER
+        gray[500:3000:150, left + 100 : left + narrow - 100] = INK
         gray = ndimage.gaussian_filter(gray, SOFT_EDGE_PX)
         gray += rng.normal(0, NOISE, gray.shape)
         image = Image.fromarray(np.clip(gray, 0, 255).astype(np.uint8)).convert("RGB")
         result = sheet.find_crop(image, DPI, backing_beside=True).apply(image)
-        self.assertLessEqual(abs(result.width - receipt), TOLERANCE_PX)
+        self.assertLessEqual(abs(result.width - narrow), TOLERANCE_PX)
         self.assertGreaterEqual(result.height, height - past)
+
+    def test_backing_beside_one_edge_of_a_sheet_crops_there(self):
+        # the sheet runs past the scan window on its other side
+        rng = np.random.default_rng(0)
+        gray = np.full((3300, 2550), float(BACKING))
+        gray[:, :1500] = PAPER
+        gray[500:3000:150, 200:1300] = INK
+        gray = ndimage.gaussian_filter(gray, SOFT_EDGE_PX)
+        gray += rng.normal(0, NOISE, gray.shape)
+        image = Image.fromarray(np.clip(gray, 0, 255).astype(np.uint8)).convert("RGB")
+        result = sheet.find_crop(image, DPI, backing_beside=True).apply(image)
+        self.assertLessEqual(abs(result.width - 1500), TOLERANCE_PX)
 
     def test_print_at_both_ends_is_not_backing(self):
         image = Image.new("RGB", LETTER, (BACKING,) * 3)
@@ -215,19 +229,37 @@ class SheetTest(unittest.TestCase):
         self.assertIsNone(edges["bottom"])
 
     def test_edges_closer_than_any_sheet_are_not_cropped_to(self):
-        # Green card stock on the S1500, darker than its backing: only a
-        # bright stripe on the card reads as paper (2026-12-15).
+        # a sheet darker than the backing: only a stripe on it reads as paper
         rng = np.random.default_rng(0)
-        width, height, card, stripe = 2550, 1700, 1050, 21
+        width, height, dark, stripe = 2550, 1700, 1050, 21
         gray = np.full((height, width), float(BACKING))
-        left = (width - card) // 2
-        gray[:, left : left + card] = 200
+        left = (width - dark) // 2
+        gray[:, left : left + dark] = 200
         gray[:, left + 780 : left + 780 + stripe] = PAPER
         gray = ndimage.gaussian_filter(gray, SOFT_EDGE_PX)
         gray += rng.normal(0, NOISE, gray.shape)
         image = Image.fromarray(np.clip(gray, 0, 255).astype(np.uint8)).convert("RGB")
         result = sheet.find_crop(image, DPI, backing_beside=True).apply(image)
-        self.assertGreaterEqual(result.width, card)
+        self.assertGreaterEqual(result.width, dark)
+
+    def test_a_colored_strip_along_an_edge_is_part_of_the_sheet(self):
+        # darker than the backing in gray
+        content = page(False)
+        colored = np.stack([content] * 3, axis=2)
+        colored[:, :70] = (232, 150, 150)
+        bands = [scan(colored[..., i], 0.6, seed=i) for i in range(3)]
+        image = Image.merge("RGB", [band.getchannel(0) for band in bands])
+        result = sheet.find_crop(image, DPI).apply(image)
+        self.assertLessEqual(abs(result.width - LETTER[0]), 2 * TOLERANCE_PX)
+        self.assertLessEqual(abs(result.height - LETTER[1]), 2 * TOLERANCE_PX)
+
+    def test_a_sheet_running_past_the_scans_end_is_cropped_elsewhere(self):
+        # the last rows hold paper, not backing
+        whole = scan(page(False), 0.0)
+        image = whole.crop((0, 0, whole.width, OFFSET[1] + LETTER[1] - 300))
+        result = sheet.find_crop(image, DPI).apply(image)
+        self.assertLessEqual(abs(result.width - LETTER[0]), 2 * TOLERANCE_PX)
+        self.assertLessEqual(abs(result.height - (LETTER[1] - 300)), 2 * TOLERANCE_PX)
 
     def test_scan_without_backing_is_left_whole(self):
         # nothing to tell paper from: keep everything rather than cut

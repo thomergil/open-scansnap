@@ -681,6 +681,7 @@ class MenuBar(NSObject):
         panel.setFloatingPanel_(True)
         panel.setHidesOnDeactivate_(False)
         panel.setBecomesKeyOnlyIfNeeded_(True)
+        panel.setAllowsToolTipsWhenApplicationIsInactive_(True)  # it mostly is
         panel.setReleasedWhenClosed_(False)
         inner = WINDOW_WIDTH - 2 * MARGIN
 
@@ -765,6 +766,7 @@ class MenuBar(NSObject):
         self.show_identity(snapshot)
         self.window_status.setStringValue_(status)
         self.window_detail.setStringValue_(detail)
+        self.window_detail.setToolTip_(detail)  # a long error does not fit
         self.window_button.setEnabled_(can_scan(snapshot))
         self.show_icon(icon_of(snapshot), busy=working(snapshot))
         seen = Snapshot() if self.seen is None else self.seen

@@ -1,6 +1,7 @@
 """A sheet's two sides together: cropping, show-through and turning upright,
 each only when the scan's options ask."""
 
+import hashlib
 import math
 import shutil
 import tempfile
@@ -120,6 +121,37 @@ class AssembleTest(unittest.TestCase):
             image.save(path, dpi=(DPI, DPI))
             self.sides[number] = path
 
+    @unittest.skipUnless(shutil.which(pages.TESSERACT), "needs Tesseract")
+    def test_a_sheet_in_a_stack_is_made_as_it_is_alone(self):
+        # a second sheet, fed upside down and tilted unlike the first
+        text = np.asarray(text_page().convert("L"), dtype=np.float64)
+        turned = text[::-1, ::-1]
+        sheets = ((text, 1.0), (text, -1.0), (turned, -2.0), (turned, 2.0))
+        for number, (content, tilt) in enumerate(sheets, 1):
+            self.sides[number] = self.tmp / f"page{number:04d}.tif"
+            scan(content, tilt, seed=number).save(self.sides[number], dpi=(DPI, DPI))
+        options = replace(
+            config.default_options(), language="eng", show_through=ShowThrough.KEEP
+        )
+
+        def made(*numbers):
+            sides = {n: self.sides[n] for n in numbers}
+            return [
+                (
+                    side.recipe,
+                    side.mode,
+                    # not the bytes, whose difference is slow to print
+                    hashlib.sha256(side.page.read_bytes()).hexdigest(),
+                )
+                for side in job.assemble(sides, self.tmp, options, model=IX500).sides
+            ]
+
+        stack = made(1, 2, 3, 4)
+        for (recipe, *_), (_, tilt) in zip(stack, sheets, strict=True):
+            self.assertAlmostEqual(recipe.crop.angle, tilt, delta=0.1)
+        self.assertEqual([recipe.turn for recipe, *_ in stack], [0, 0, HALF, HALF])
+        self.assertEqual(stack, made(1, 2) + made(3, 4))
+
     def test_s1500_keeps_print_below_letter_height(self):
         image = Image.new("RGB", (2550, 3375), "white")
         ImageDraw.Draw(image).rectangle((400, 3304, 2100, 3316), fill="black")
@@ -199,6 +231,12 @@ class AssembleTest(unittest.TestCase):
         for got, side in zip(measured, cleaned, strict=True):
             self.assertIs(got, side)  # measured as show-through left it
 
+    def test_a_sideways_sheets_text_is_measured_upright(self):
+        with mock.patch.object(job, "sheet_turns", return_value=[90, 270]):
+            measured, cleaned = self.measured()
+        for got, side, turn in zip(measured, cleaned, (90, 270), strict=True):
+            np.testing.assert_array_equal(got, pages.turned(side, turn))
+
     def test_a_photos_tilt_is_measured(self):
         # When the scan crops, every side's tilt is measured regardless of
         # mode. A photo page does not use the tilt, but its recipe keeps it
@@ -255,7 +293,9 @@ class AssembleTest(unittest.TestCase):
             with (
                 self.subTest(show_through=show_through, mode=mode, cleaned=cleaned),
                 mock.patch.object(pages, "prepare", return_value=page) as prepare,
-                mock.patch.object(pdf, "save_page", return_value=self.tmp / "p"),
+                mock.patch.object(
+                    pdf, "save_page", return_value=self.tmp / "p"
+                ) as save,
             ):
                 options = replace(default, show_through=show_through, mode=mode)
                 side = job.SheetSide(plain, cleaned)
@@ -264,11 +304,11 @@ class AssembleTest(unittest.TestCase):
                 prepare.assert_called_once()
                 self.assertIs(prepare.call_args.args[0], decides)
                 self.assertIs(prepare.call_args.kwargs.get("print_from"), print_from)
+                save.assert_called_once_with(page, self.tmp, 1, options)
 
     def test_a_back_blank_once_cleaned_is_dropped(self):
         # a blank back with the front's print soaked through: blank by
         # default, as it was when every side was decided cleaned
-        # (a letter sample, 2026-11-23)
         clean = Image.new("RGB", (1200, 1600), (250,) * 3)
         soaked = clean.copy()
         draw = ImageDraw.Draw(soaked)
@@ -419,7 +459,9 @@ class AssembleTest(unittest.TestCase):
             mock.patch.object(job, "language_of", side_effect=["nld", "deu+eng"]),
             mock.patch.object(job, "sheet_turns", return_value=[0, 0]) as turns,
             mock.patch.object(job, "store_side", side_effect=store_side),
-            mock.patch.object(pdf, "write") as write,
+            mock.patch.object(
+                pdf, "write", side_effect=lambda pages, p, o: p.write_bytes(b"%PDF")
+            ) as write,
         ):
             options = config.default_options()
             path = self.tmp / "scan.pdf"
@@ -581,6 +623,33 @@ class FinishKeepTest(unittest.TestCase):
         self.assertEqual(kept.pdf, path)
         self.assertIsNotNone(kept.page(1))
         self.assertTrue(kept.side_image(1).is_file())
+
+    def failed_finish(self, before=lambda path: None):
+        """finish when making the PDF fails with a full disk, after before
+        was called with the PDF claimed; the message told."""
+
+        def fail(path, write):
+            before(path)
+            raise OSError("disk full")
+
+        with (
+            mock.patch.object(job.files, "replace_with", side_effect=fail),
+            self.assertRaises(sane.ScanError) as raised,
+        ):
+            self.finish(None)
+        return str(raised.exception)
+
+    def test_a_failure_leaves_no_empty_pdf(self):
+        self.assertIn("disk full", self.failed_finish())
+        self.assertEqual(list(self.out.glob("*.pdf")), [])
+
+    def test_a_failure_is_told_even_when_the_claimed_pdf_is_gone(self):
+        self.assertIn("disk full", self.failed_finish(Path.unlink))
+
+    def test_a_failure_is_told_even_when_the_claimed_pdf_cannot_be_removed(self):
+        self.addCleanup(self.out.chmod, 0o700)
+        told = self.failed_finish(lambda path: self.out.chmod(0o500))
+        self.assertIn("disk full", told)
 
     def test_any_keep_failure_leaves_the_pdf(self):
         for error in (OSError("disk full"), ValueError("bad"), MemoryError()):

@@ -308,7 +308,7 @@ class WifiTest(unittest.TestCase):
                 self.assertAlmostEqual(
                     width, LETTER[0] / 300 * POINTS_PER_INCH, delta=5
                 )
-                (image,) = page.images.values()
+                (image,) = page.get_images().values()
                 self.assertEqual(int(image.BitsPerComponent), 1)  # black and white
         text = subprocess.run(
             ["pdftotext", str(out), "-"], capture_output=True, text=True, check=True
@@ -344,11 +344,21 @@ class WifiTest(unittest.TestCase):
         self.assertIn("ALPHA", text)
         self.assertIsNone(scanner.holder)
 
+    def one_page_made(self):
+        """Patch job.assemble to return one page without processing the sides,
+        for tests of the steps after it."""
+        recipe = job.Recipe(None, None, None, config.default_options(), "eng")
+        page = job.SideResult(
+            1, pages.Mode.LINEART, "otsu", Path(self.tmp.name) / "0001.tif", recipe
+        )
+        return mock.patch.object(job, "assemble", return_value=job.Assembled([page]))
+
     @unittest.skipUnless(shutil.which(pages.TESSERACT), "needs Tesseract")
     def test_scanned_sides_are_kept_when_the_pdf_cannot_be_written(self):
         scanner = Scanner(HOSTID, sheets=[(side(marked("ALPHA")), side(None))])
         out_dir = Path(self.tmp.name) / "pdfs"
         with (
+            self.one_page_made(),
             mock.patch.object(job.pdf, "write", side_effect=OSError("disk full")),
             self.assertRaisesRegex(sane.ScanError, "disk full") as raised,
         ):
@@ -365,7 +375,10 @@ class WifiTest(unittest.TestCase):
         out_dir.mkdir()
         out_dir.chmod(0o500)
         try:
-            with self.assertRaises(sane.ScanError) as raised:
+            with (
+                self.one_page_made(),
+                self.assertRaisesRegex(sane.ScanError, "Permission denied") as raised,
+            ):
                 self.run_job(scanner)
         finally:
             out_dir.chmod(0o700)

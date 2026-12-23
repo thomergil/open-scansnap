@@ -4,16 +4,19 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import warnings
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
 import numpy as np
 import pikepdf
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+import pypdfium2
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
 from skimage.color import lab2rgb
 
-from openscansnap import bundle, config, pages, pdf, sheet
+from openscansnap import bundle, config, leptonica, pages, pdf, sane, sheet
+from openscansnap.options import Quality, ScanMode
 from openscansnap.pages import Mode
 
 DPI = 300
@@ -24,9 +27,9 @@ SCALE = OPTIONS.lineart_dpi // DPI  # black and white is stored at this multiple
 LETTER = (2550, 3300)  # 8.5 x 11 inches
 TEXT = [
     "The quick brown fox jumps over the lazy dog.",
-    "Please send all correspondence to the address below.",
-    "Your renewal fee is due before the end of the month.",
-    "All fees are non-refundable and expire after one year.",
+    "Pack my box with five dozen liquor jugs before the sun goes down.",
+    "How vexingly quick daft zebras jump over the garden wall.",
+    "The five boxing wizards jump quickly past the old stone mill.",
 ]
 WHITE, BLACK = 255, 0
 POINTS_PER_INCH = 72
@@ -116,6 +119,152 @@ class PrepareTest(unittest.TestCase):
             prepared.readable_words, 0.5 * sum(len(t.split()) for t in TEXT * 3)
         )
 
+    def test_words_on_shaded_boxes_are_searchable(self):
+        for mode in (ScanMode.GRAY, ScanMode.BLACK_AND_WHITE):
+            for shade, ink in ((110, 0), (170, 250)):
+                with self.subTest(mode=str(mode), shade=shade):
+                    page = self.shaded(shade, ink, mode=mode)
+                    with tempfile.TemporaryDirectory() as tmp:
+                        path = Path(tmp) / "page.pdf"
+                        saved = pdf.save_page(page, Path(tmp), 1, OPTIONS)
+                        pdf.write([saved], path, OPTIONS)
+                        with pypdfium2.PdfDocument(path) as document:
+                            text = document[0].get_textpage().get_text_bounded()
+                    # each line three times in plain print, and once on the box
+                    found = sum(text.count(line.split(".")[0]) for line in TEXT)
+                    self.assertGreaterEqual(found, 4 * len(TEXT) - 1)
+
+    def test_black_and_white_draws_a_boxs_print_apart_from_its_shade(self):
+        for shade, ink, dark in ((110, 0, False), (170, 250, True)):
+            with self.subTest(shade=shade):
+                page = self.shaded(shade, ink, mode=ScanMode.BLACK_AND_WHITE)
+                scale = page.dpi // DPI
+                box = np.asarray(page.image)[
+                    1950 * scale : 2450 * scale, 300 * scale : 1200 * scale
+                ]
+                black = 1 - box.mean()
+                self.assertGreater(black if dark else 1 - black, 0.7)
+                self.assertGreater(1 - black if dark else black, 0.05)
+
+    def shaded(self, shade: int, ink: int, **options) -> pages.Page:
+        """page_with_box, as prepared."""
+        return pages.prepare(
+            page_with_box(shade, ink), DPI, replace(OPTIONS, **options), 0
+        )
+
+    def test_automatic_keeps_gray_when_black_and_white_loses_a_boxs_words(self):
+        for shade, ink in ((140, 0), (80, 0), (200, 250)):  # all black, all white
+            for clean_up in (True, False):
+                with self.subTest(shade=shade, clean_up=clean_up):
+                    page = self.shaded(shade, ink, clean_up=clean_up)
+                    self.assertEqual(page.mode, Mode.GRAY)
+
+    def test_a_box_at_the_page_edge_is_drawn_at_every_quality(self):
+        page = page_with_box(110).crop((0, 0, 2550, 3298))
+        draw = ImageDraw.Draw(page)
+        draw.rectangle((0, 2000, 2550, 3298), fill=(110,) * 3)
+        draw.text(
+            (330, 2500), "Total", fill="black", font=ImageFont.load_default(size=40)
+        )
+        for quality in Quality:
+            with self.subTest(quality=quality):
+                options = replace(
+                    OPTIONS, mode=ScanMode.BLACK_AND_WHITE, quality=quality
+                )
+                made = pages.prepare(page, DPI, options, 0)
+                self.assertEqual(made.mode, Mode.LINEART)
+
+    def test_a_pale_colored_fill_is_no_blank_side(self):
+        noise = np.random.default_rng(0).normal(0, 3, (3300, 2550, 1))
+        for paper in ((250, 250, 250), (250, 240, 190)):  # white and tinted
+            for fill in (None, (200, 235, 255)):
+                with self.subTest(paper=paper, fill=fill):
+                    side = Image.new("RGB", (2550, 3300), paper)
+                    if fill:
+                        ImageDraw.Draw(side).rectangle((400, 400, 2100, 1100), fill)
+                    noisy = np.clip(np.asarray(side) + noise, 0, 255)
+                    side = Image.fromarray(noisy.astype(np.uint8))
+                    page = pages.prepare(side, DPI, OPTIONS, 0)
+                    self.assertEqual(page and page.mode, fill and Mode.COLOR)
+
+    def test_a_side_of_one_tone_stays_as_scanned(self):
+        side = Image.new("L", (850, 1100), 240)
+        with np.errstate(all="raise"), warnings.catch_warnings(action="error"):
+            self.assertIs(pages.whitened(side, DPI), side)
+
+    def test_a_shaded_frame_leaves_the_paper_white(self):
+        page = Image.new("L", (1700, 1300), 110)
+        draw = ImageDraw.Draw(page)
+        draw.rectangle((100, 100, 1600, 1200), fill=245)
+        for y in range(200, 1100, 60):
+            draw.text((200, y), "Plain words", fill=20)
+        white = np.asarray(pages.whitened(page, DPI))
+        self.assertGreater(np.median(white[200:1100, 200:1500]), 250)
+        self.assertLess(np.median(white[:, 20:80]), 200)
+
+    def test_automatic_keeps_gray_for_large_print_on_a_box(self):
+        page = text_page()
+        draw = ImageDraw.Draw(page)
+        draw.rectangle((150, 2000, 2400, 2700), fill=(110,) * 3)
+        font = ImageFont.load_default(size=400)
+        draw.text((250, 2100), "SALE", fill="black", font=font)
+        self.assertEqual(pages.prepare(page, DPI, OPTIONS, 0).mode, Mode.GRAY)
+
+    def test_automatic_keeps_gray_when_a_box_loses_its_only_word(self):
+        page = text_page()
+        draw = ImageDraw.Draw(page)
+        draw.rectangle((300, 1900, 900, 2000), fill=(110,) * 3)
+        draw.text(
+            (330, 1925), "Total", fill="black", font=ImageFont.load_default(size=40)
+        )
+        self.assertEqual(pages.prepare(page, DPI, OPTIONS, 0).mode, Mode.GRAY)
+
+    def test_automatic_keeps_gray_when_small_boxes_lose_their_words(self):
+        # with much white between them, and little
+        font = ImageFont.load_default(size=34)
+        for shade, ink, gap in ((200, "white", 45), (130, "black", 20)):
+            with self.subTest(shade=shade, gap=gap):
+                page = text_page()
+                draw = ImageDraw.Draw(page)
+                draw.rectangle((0, 1800, 2550, 3300), fill="white")
+                for y in range(1850, 3100, 65 + gap):
+                    for x in range(200, 2000, 215 + gap):
+                        draw.rectangle((x, y, x + 215, y + 65), fill=(shade,) * 3)
+                        draw.text((x + 15, y + 12), "Total 42", fill=ink, font=font)
+                self.assertEqual(pages.prepare(page, DPI, OPTIONS, 0).mode, Mode.GRAY)
+
+    def test_automatic_stays_black_and_white_when_a_box_keeps_its_words(self):
+        for shade, ink in ((225, 0), (60, 250)):
+            with self.subTest(shade=shade):
+                self.assertEqual(self.shaded(shade, ink).mode, Mode.LINEART)
+
+    def test_a_shaded_box_does_not_change_a_chosen_mode(self):
+        page = self.shaded(110, 0, mode=ScanMode.BLACK_AND_WHITE)
+        self.assertEqual(page.mode, Mode.LINEART)
+
+    def test_automatic_keeps_gray_for_a_picture_among_text(self):
+        page = text_page()
+        across = np.linspace(0, 6 * np.pi, 800)
+        tones = 128 + 60 * np.sin(across)[None] * np.cos(across)[:, None] + 40
+        picture = Image.fromarray(np.clip(tones, 0, 255).astype("u1"))
+        page.paste(picture.convert("1").resize((700, 700)), (1200, 2300))
+        prepared = pages.prepare(page, DPI, OPTIONS, 0)
+        self.assertEqual((prepared.mode, prepared.method), (Mode.GRAY, "picture"))
+
+    def test_automatic_keeps_color_for_a_small_colored_fill(self):
+        # a pale fill in a black line drawing, too light to be ink
+        page = text_page()
+        draw = ImageDraw.Draw(page)
+        for i in range(12):
+            draw.rounded_rectangle(
+                (400 + i * 40, 2300, 436 + i * 40, 2336),
+                6,
+                fill=(233, 150, 122) if i == 5 else None,
+                outline="black",
+                width=3,
+            )
+        self.assertEqual(pages.prepare(page, DPI, OPTIONS, 0).mode, Mode.COLOR)
+
     def test_colorful_page_stays_color(self):
         page = text_page()
         draw = ImageDraw.Draw(page)
@@ -125,15 +274,70 @@ class PrepareTest(unittest.TestCase):
         self.assertEqual(prepared.mode, Mode.COLOR)
         self.assertEqual(prepared.image.mode, "RGB")
 
+    def test_a_black_bar_on_cream_paper_is_not_color(self):
+        # black differs from the paper's tint, but has none of its own
+        page = text_page()
+        ImageDraw.Draw(page).rectangle((300, 2300, 2300, 2360), fill="black")
+        page = ImageChops.multiply(page, Image.new("RGB", LETTER, (248, 240, 220)))
+        self.assertFalse(pages.has_colored_ink(page, DPI))
+
+    def test_automatic_keeps_gray_for_a_box_on_most_of_the_page(self):
+        page = text_page()
+        draw = ImageDraw.Draw(page)
+        draw.rectangle((150, 1100, 2400, 3150), fill=(110,) * 3)
+        font = ImageFont.load_default(size=48)
+        for number in range(10):
+            text = TEXT[number % len(TEXT)]
+            draw.text((250, 1250 + 180 * number), text, fill="black", font=font)
+        self.assertEqual(pages.prepare(page, DPI, OPTIONS, 0).mode, Mode.GRAY)
+
+    def test_dark_and_light_print_on_one_box_both_stay(self):
+        page = text_page()
+        draw = ImageDraw.Draw(page)
+        draw.rectangle((250, 1900, 2300, 2300), fill=(200,) * 3)
+        font = ImageFont.load_default(size=48)
+        for y, line, ink in (
+            (1940, 1, "black"),
+            (2040, 3, "black"),
+            (2170, 0, "white"),
+        ):
+            draw.text((300, y), TEXT[line], fill=ink, font=font)
+        self.assertEqual(pages.prepare(page, DPI, OPTIONS, 0).mode, Mode.GRAY)
+        drawn = pages.prepare(
+            page, DPI, replace(OPTIONS, mode=ScanMode.BLACK_AND_WHITE), 0
+        )
+        box = np.s_[1910 * SCALE : 2290 * SCALE, 260 * SCALE : 2290 * SCALE]
+        read = pages.read_words(~np.asarray(drawn.image)[box], drawn.dpi, "eng")
+        text = " ".join(word[pages.TSV_TEXT] for word in read)
+        for line in (0, 1, 3):
+            self.assertIn(TEXT[line], text)
+
+    def test_a_page_whose_pictures_cannot_be_measured_is_kept_gray(self):
+        failure = sane.ScanError("Leptonica not found")
+        with (
+            mock.patch.object(leptonica, "halftone_mask", side_effect=failure),
+            self.assertLogs(pages.log, "WARNING"),
+        ):
+            prepared = pages.prepare(text_page(), DPI, OPTIONS, 0)
+        self.assertEqual(prepared.mode, Mode.GRAY)
+
+    def test_a_pale_bar_without_print_stays_shaded(self):
+        page = text_page()
+        ImageDraw.Draw(page).rectangle((250, 2300, 2300, 2420), fill=(212, 214, 218))
+        noise = np.random.default_rng(0).normal(0, 1.2, (page.height, page.width, 1))
+        page = Image.fromarray(np.clip(np.asarray(page) + noise, 0, 255).astype("u1"))
+        white = np.asarray(pages.whitened(page, DPI))
+        self.assertLess(white[2305:2415, 400:2200].mean(), 235)
+
     def test_black_print_is_not_color(self):
         self.assertFalse(pages.has_colored_ink(text_page(), DPI))
 
-    def test_a_lone_pen_drawing_is_not_blank(self):
-        # a doodle on a back: a thin blue line, no text, far under PICTURE_SHARE
+    def test_a_faint_colored_line_is_not_blank(self):
+        # no text, far under PICTURE_SHARE
         page = paper()
         ImageDraw.Draw(page).line(
             (1300, 400, 1300, 2600), fill=(110, 130, 210), width=5
-        )  # as light as a real one measured: contrast 0.47
+        )  # contrast 0.47
         contrast, share = pages.side_contrast(page, DPI)
         self.assertLess(contrast, pages.INK)  # faint: decided by the faint rule
         self.assertLess(share, pages.PICTURE_SHARE)
@@ -147,8 +351,8 @@ class PrepareTest(unittest.TestCase):
         self.assertTrue(pages.has_colored_ink(page, DPI))
         self.assertEqual(pages.prepare(page, DPI, OPTIONS).mode, Mode.COLOR)
 
-    def test_ink_is_color_from_the_chroma_of_a_navy_letterhead(self):
-        # measured: black print at most 7.9, a navy letterhead 12.5 to 14
+    def test_ink_is_color_from_the_least_chroma_measured(self):
+        # measured: black print at most 7.9, colored ink 12.5 and up
         for chroma, colored in ((7.9, False), (12.5, True)):
             with self.subTest(chroma=chroma):
                 page = text_page()
@@ -182,7 +386,7 @@ class PrepareTest(unittest.TestCase):
             draw.rectangle(
                 (300, 900 + line * 90, 2200, 930 + line * 90), fill=(20, 20, 20)
             )
-        white = np.asarray(pages.whitened(page))
+        white = np.asarray(pages.whitened(page, DPI))
         self.assertGreaterEqual(white[150, 1200].min(), 250)  # paper, either side
         self.assertGreaterEqual(white[150, 2400].min(), 250)
         self.assertGreater(np.ptp(white[450, 500]), 30)  # the logo still green
@@ -210,11 +414,28 @@ class PrepareTest(unittest.TestCase):
                 ]
                 self.assertEqual(paper.min() >= 250, clean_up, paper)
 
+    def test_a_pale_shaded_bar_stays_shaded_on_white_paper(self):
+        page = text_page()
+        draw = ImageDraw.Draw(page)
+        draw.rectangle((250, 2300, 2300, 2420), fill=(212, 214, 218))
+        font = ImageFont.load_default(size=48)
+        draw.text((300, 2330), TEXT[0], fill="black", font=font)
+        noise = np.random.default_rng(0).normal(0, 1.2, (page.height, page.width, 1))
+        page = Image.fromarray(np.clip(np.asarray(page) + noise, 0, 255).astype("u1"))
+        white = np.asarray(pages.whitened(page, DPI))
+        self.assertLess(white[2305:2325, 400:2200].mean(), 235)
+        self.assertGreaterEqual(white[2250, 1200].min(), 250)
+
+    def test_print_on_cream_paper_is_not_color(self):
+        cream = (246, 236, 206)  # C* 15
+        page = ImageChops.multiply(text_page(), Image.new("RGB", LETTER, cream))
+        self.assertFalse(pages.has_colored_ink(page, DPI))
+
     def test_a_page_mostly_picture_is_not_whitened(self):
         rng = np.random.default_rng(0)
         picture = np.kron(rng.integers(150, 250, (33, 26, 3)), np.ones((100, 100, 1)))
         page = Image.fromarray(picture[: LETTER[1], : LETTER[0]].astype(np.uint8))
-        self.assertIs(pages.whitened(page), page)
+        self.assertIs(pages.whitened(page, DPI), page)
 
     def test_photo_without_text_stays_grayscale(self):
         rng = np.random.default_rng(0)
@@ -237,7 +458,7 @@ class PrepareTest(unittest.TestCase):
         self.assertTrue(rule[:, 0].any())  # kept to the edge: it reaches past the band
 
     def test_print_near_the_edge_is_kept(self):
-        # a letterhead seal whose top is 2 mm below the paper's top edge
+        # a mark whose top is 2 mm below the paper's top edge
         page = text_page()
         top = round(2 / sheet.MM_PER_INCH * DPI)
         ImageDraw.Draw(page).ellipse((200, top, 500, top + 300), outline=0, width=8)
@@ -258,6 +479,22 @@ class PrepareTest(unittest.TestCase):
         self.assertGreater(
             prepared.readable_words, 0.8 * sum(len(t.split()) for t in TEXT * 3)
         )
+
+
+# where page_with_box has its box: left, top, right, bottom
+BOX = (250, 1900, 2300, 2500)
+
+
+def page_with_box(shade: int, ink: int = BLACK) -> Image.Image:
+    """The page of text with TEXT once more, in ink on a box of shade; noisy."""
+    page = text_page()
+    draw = ImageDraw.Draw(page)
+    draw.rectangle(BOX, fill=(shade,) * 3)
+    font = ImageFont.load_default(size=48)
+    for number, line in enumerate(TEXT):
+        draw.text((300, 1950 + 120 * number), line, fill=(ink,) * 3, font=font)
+    noise = np.random.default_rng(0).normal(0, 6, (page.height, page.width, 1))
+    return Image.fromarray(np.clip(np.asarray(page) + noise, 0, 255).astype("u1"))
 
 
 def paper(tone=250, noise=2.0, seed=0) -> Image.Image:
@@ -319,6 +556,37 @@ class BlankTest(unittest.TestCase):
         self.assertEqual(prepared.mode, Mode.GRAY)
 
 
+@unittest.skipUnless(shutil.which(pages.TESSERACT), "needs Tesseract")
+class OrientationTest(unittest.TestCase):
+    def orientation(self, image: Image.Image, report: str) -> int | None:
+        """The turn of image, with report as Tesseract's proposal."""
+        side = pages.Detection(image, DPI)
+        with mock.patch.object(pages, "osd", return_value=report):
+            return pages.orientation(side, "eng")
+
+    def test_a_sideways_page_is_turned_upright(self):
+        for turn in (90, 180, 270):
+            with self.subTest(turn=turn):
+                page = pages.turned(text_page(), 360 - turn)
+                self.assertEqual(self.orientation(page, f"Rotate: {turn}"), turn)
+
+    def test_a_wrong_proposal_is_not_followed(self):
+        for turn in (90, 180, 270):
+            with self.subTest(turn=turn):
+                self.assertEqual(self.orientation(text_page(), f"Rotate: {turn}"), 0)
+
+    def test_a_side_without_text_tells_no_direction(self):
+        # a few strokes, one of them read as a letter once turned
+        page = paper()
+        draw = ImageDraw.Draw(page)
+        draw.ellipse((900, 900, 1500, 1500), outline="black", width=12)
+        draw.text((1100, 1900), "V", fill="black", font=ImageFont.load_default(300))
+        page = pages.turned(page, 180)
+        for turn in (0, 90, 180, 270):
+            with self.subTest(turn=turn):
+                self.assertIsNone(self.orientation(page, f"Rotate: {turn}"))
+
+
 @unittest.skipUnless(bundle.leptonica(), "needs Leptonica")
 class TextTiltTest(unittest.TestCase):
     @staticmethod
@@ -350,7 +618,7 @@ class PdfTest(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory() as tmp:
             saved = [
-                pdf.save_page(page, Path(tmp), n, OPTIONS.mode)
+                pdf.save_page(page, Path(tmp), n, OPTIONS)
                 for n, page in enumerate(prepared)
             ]
             out = Path(tmp) / "scan.pdf"
