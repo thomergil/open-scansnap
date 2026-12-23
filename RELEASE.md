@@ -86,7 +86,8 @@ bundled language, so the block below collects them in `$root/tessdata`.
 
 The blocks share their variables. A shell that loses them between commands, as
 an agent's does, must save them with `declare -p NAME... > build/release.env`
-after each block, and start the next with `set -eu; source build/release.env`.
+after each block, and start the next with `set -eu; source build/release.env`. Run
+the blocks with `/bin/bash`: zsh reads the `:r` in `$final:ro` as a modifier.
 
 ```sh
 set -eu
@@ -423,7 +424,8 @@ cp "$dmg" "$dmg.sha256" "$final/appcast.xml" dist/
 On a clean Apple silicon Mac running macOS 13, mount the signed DMG and run
 the commands below. The Tart machine from the setup works, with `tart` being
 `build/cache/tart-2.43.0/tart.app/Contents/MacOS/tart`. Run
-`tart run openscansnap-ventura --no-graphics --dir="release:$final:ro"`.
+`tart run openscansnap-ventura --no-graphics --dir="release:${final}:ro"`,
+only after stapling: a machine started earlier keeps the DMG from before it.
 In a second terminal, run `tart exec -it openscansnap-ventura /bin/bash`
 and run the block below in the guest. Stop the machine after the test with
 `tart stop openscansnap-ventura` on the host.
@@ -473,7 +475,7 @@ cmp "$public/appcast.xml" "$final/appcast.xml"
 If GitHub still serves the previous appcast, wait for the cache to refresh
 and repeat the download checks before updating Homebrew.
 
-## Update Homebrew and the installed app
+## Update Homebrew and clean up
 
 In a clean checkout of `thomergil/homebrew-tap` on main, pull with
 `git pull --ff-only origin main`. Update `version` and `sha256` in
@@ -481,12 +483,9 @@ In a clean checkout of `thomergil/homebrew-tap` on main, pull with
 `brew style Casks/open-scansnap.rb`, review the diff, commit only that file
 and push main to origin.
 
-On the owner's Mac, ask the running app to quit with
-`osascript -e 'tell application "Open ScanSnap" to quit'`. Wait for natural
-exit even if a PDF takes a long time. Never force quit. Mount the verified
-public DMG read-only. Use `ditto` to stage a fresh copy in a temporary folder
-under Applications. Verify it with `codesign --verify --deep --strict` and
-`spctl -a -t exec -vv`. Move the previous app aside, put the new app in
-`/Applications/Open ScanSnap.app` and open it. Confirm the installed version
-and running process. Restore the previous app if startup fails. Detach the
-image and remove temporary build and VM files after verification.
+Leave the installed app on the owner's Mac alone. The owner updates it with
+**Check for updates…**, which tests the update path (owner, 2026-12-23).
+
+After verification, remove the build folder `$root`, `build/release.env` and
+the test machine with its download:
+`tart delete openscansnap-ventura ghcr.io/cirruslabs/macos-ventura-base:latest`.
