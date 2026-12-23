@@ -584,6 +584,33 @@ class FinishKeepTest(unittest.TestCase):
         self.assertIsNotNone(kept.page(1))
         self.assertTrue(kept.side_image(1).is_file())
 
+    def failed_finish(self, before=lambda path: None):
+        """finish when making the PDF fails with a full disk, after before
+        was called with the PDF claimed; the message told."""
+
+        def fail(path, write):
+            before(path)
+            raise OSError("disk full")
+
+        with (
+            mock.patch.object(job.files, "replace_with", side_effect=fail),
+            self.assertRaises(sane.ScanError) as raised,
+        ):
+            self.finish(None)
+        return str(raised.exception)
+
+    def test_a_failure_leaves_no_empty_pdf(self):
+        self.assertIn("disk full", self.failed_finish())
+        self.assertEqual(list(self.out.glob("*.pdf")), [])
+
+    def test_a_failure_is_told_even_when_the_claimed_pdf_is_gone(self):
+        self.assertIn("disk full", self.failed_finish(Path.unlink))
+
+    def test_a_failure_is_told_even_when_the_claimed_pdf_cannot_be_removed(self):
+        self.addCleanup(self.out.chmod, 0o700)
+        told = self.failed_finish(lambda path: self.out.chmod(0o500))
+        self.assertIn("disk full", told)
+
     def test_any_keep_failure_leaves_the_pdf(self):
         for error in (OSError("disk full"), ValueError("bad"), MemoryError()):
             with self.subTest(error=type(error).__name__):

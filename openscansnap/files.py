@@ -20,6 +20,9 @@ from Foundation import (
 )
 
 PRIVATE_DIR, PRIVATE_FILE = 0o700, 0o600  # the owner's only
+# Key in a failed replace's error for the old file's URL; it may be absent.
+# PyObjC does not define it (NSFileManager.h, replaceItemAtURL).
+ORIGINAL_LOCATION = "NSFileOriginalItemLocationKey"
 
 
 def replace_file(path: Path, data: bytes, mode: int) -> None:
@@ -37,19 +40,37 @@ def replace_file(path: Path, data: bytes, mode: int) -> None:
 def replace_with(path: Path, write: Callable[[Path], None]) -> None:
     """Replace the file path with what write puts in the path it is given,
     keeping path's permissions, ACL, extended attributes (Finder tags,
-    comments) and creation date.
+    comments) and creation date. The group and its permissions are kept only
+    when the user is in that group.
 
-    The new file is made in a temporary folder, not in path's own, which
-    iCloud Drive may sync. Not with NSFileCoordinator: macOS can kill a
-    process for using it (AGENTS.md)."""
+    Raises OSError when it cannot (a read-only file is refused): the old file
+    is still at path, or the message says where to look for both.
+
+    The new file is made in a temporary folder, not in path's own: PDFs made
+    beside path and renamed over it were lost in iCloud Drive folders. Not
+    with NSFileCoordinator: macOS can kill a process for using it (AGENTS.md)."""
     temporary_folder = _make_temporary_folder(path)
+    new = temporary_folder / path.name
     try:
-        new = temporary_folder / path.name
         write(new)
         _sync_path(new)
-        _swap_in(new, path)
-    finally:
+    except BaseException:
         shutil.rmtree(temporary_folder, ignore_errors=True)
+        raise
+    # from here until the old file is known to be at path or replaced, the
+    # folder may hold the only copy: an interrupt leaves it
+    done, error = _swap_in(new, path)
+    if not done:
+        reason, original = _reason(error), _original_location(error)
+        if _put_back(original, path):
+            shutil.rmtree(temporary_folder, ignore_errors=True)
+            raise OSError(reason)
+        raise OSError(
+            f"{reason}. {path.name} may be missing. Before you restart this Mac, "
+            f"look for the old and new files in {temporary_folder}"
+            + (f" and at {original}" if original and os.path.lexists(original) else "")
+        )
+    shutil.rmtree(temporary_folder, ignore_errors=True)
     with contextlib.suppress(OSError):  # replaced already; some volumes cannot sync
         _sync_path(path.parent)
 
@@ -66,12 +87,13 @@ def _make_temporary_folder(path: Path) -> Path:
         None,
     )
     if folder is None:
-        raise _os_error(error)
+        raise OSError(_reason(error))
     return Path(folder.path())
 
 
-def _swap_in(new: Path, path: Path) -> None:
-    """Put new in the place of path, with path's permissions and metadata."""
+def _swap_in(new: Path, path: Path) -> tuple[bool, NSError | None]:
+    """Put new in the place of path, with path's permissions and metadata.
+    Returns whether it did, and the error when it did not."""
     manager = NSFileManager.defaultManager()
     done, _, error = (
         manager.replaceItemAtURL_withItemAtURL_backupItemName_options_resultingItemURL_error_(
@@ -83,13 +105,35 @@ def _swap_in(new: Path, path: Path) -> None:
             None,
         )
     )
-    if not done:
-        raise _os_error(error)
+    return done, error
 
 
-def _os_error(error: NSError) -> OSError:
-    # job adds its own period
-    return OSError(error.localizedDescription().removesuffix("."))
+def _original_location(error: NSError | None) -> Path | None:
+    """Where a failed replace says the old file is: its own path when it did
+    not move; None when the error does not say."""
+    url = error.userInfo().get(ORIGINAL_LOCATION) if error else None
+    return Path(url.path()) if url else None
+
+
+def _put_back(original: Path | None, path: Path) -> bool:
+    """Move the old file from original back to path, unless it is there.
+    False when it may still be elsewhere."""
+    if original is None:
+        return False
+    try:
+        # the files, not their paths: macOS may spell an accent another way
+        if not (os.path.lexists(path) and os.path.samefile(original, path)):
+            os.replace(original, path)
+    except OSError:
+        return False
+    return True
+
+
+def _reason(error: NSError | None) -> str:
+    """error's message without the final period: callers put it inside a
+    sentence."""
+    reason = error.localizedDescription() if error else "The file was not replaced"
+    return reason.removesuffix(".")
 
 
 def private_dir(path: Path) -> Path:

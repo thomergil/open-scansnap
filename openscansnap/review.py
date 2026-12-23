@@ -331,7 +331,9 @@ class Store:
         the previous PDF. Update the record after the PDF is saved.
 
         Raises sane.ScanError, leaving the PDF unchanged, when the PDF was
-        moved or deleted, no page would remain, or building fails. Raises
+        moved or deleted, no page would remain, or building fails. If the
+        replace lost the old PDF and could not put it back, the message
+        says where to look for both (files.replace_with). Raises
         job.PdfSaved when the PDF was updated but the record was not."""
         changed = ", ".join(
             f"side {n}: {recipe.options.mode}"

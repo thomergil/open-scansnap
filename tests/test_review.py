@@ -287,6 +287,14 @@ class StoreTest(StoredScan):
         self.store.prune()
         self.assertTrue(staged.exists())
 
+    def test_prune_keeps_a_staged_pdf_beside_the_pdf(self):
+        kept = self.keep()
+        staged = kept.pdf.with_name(f".{kept.pdf.stem}-k2j3.pdf")
+        staged.write_bytes(b"x")
+        self.store.prune()
+        self.assertTrue(staged.exists())
+        self.assertTrue(kept.pdf.exists())
+
     def test_a_pdf_on_a_drive_not_mounted_is_not_taken_for_deleted(self):
         kept = self.keep()
         review.write(replace(kept, pdf=Path("/Volumes/not-mounted-oss/scan_1.pdf")))
