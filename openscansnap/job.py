@@ -648,7 +648,7 @@ def store_side(
         number,
         page.mode,
         page.method,
-        pdf.save_page(page, pages_dir, number),
+        pdf.save_page(page, pages_dir, number, recipe.options),
         recipe,
     )
 

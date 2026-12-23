@@ -308,7 +308,7 @@ class WifiTest(unittest.TestCase):
                 self.assertAlmostEqual(
                     width, LETTER[0] / 300 * POINTS_PER_INCH, delta=5
                 )
-                (image,) = page.images.values()
+                (image,) = page.get_images().values()
                 self.assertEqual(int(image.BitsPerComponent), 1)  # black and white
         text = subprocess.run(
             ["pdftotext", str(out), "-"], capture_output=True, text=True, check=True

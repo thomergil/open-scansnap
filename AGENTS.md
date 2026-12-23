@@ -152,6 +152,7 @@ Scanner captures color only. Mac `SsSvcImgFrmwk.framework` bundles OpenCV/ONNX a
 - `pages.clear_edge_marks`: erase only marks touching edge, within `EDGE_BAND_MM` (iX500 0.9 mm edge-shadow bar/dust). Rejected 2026-11-22: `skimage.segmentation.clear_border` on band erased print near the edge that does not touch it; whole-band clearing clipped print 2–3 mm from edge.
 - Color if any ink mark ≥6 pt outside 3 mm edge band has median CIELAB C* ≥10 (`sheet.COLORED_CHROMA`), or Hasler colorfulness indicates photo. Or any colored fill ≥6 pt across, relative to the paper's tint (2026-12-23): fills too pale for Otsu ink measured 7.7 pt, colorless sides ≤1.0 pt. A fill must be colored itself too: black on cream paper differs from its tint. Edge band excludes printer color strips. Colored ink measured C* ≥12.5. Pixel-level rules failed: crease tint/colored ink contaminated reference (2026-11-22).
 - `pages.whitened` (Clean up creases and shadows), gray/color only: divide paper brightness/tint per channel, lift grain to white, exclude colored marks from paper estimate. Paper share ≥`PAPER_MAJORITY` required. Empirical six-page cutoff; owner accepted provided uncertain cases stay as scanned (2026-11-23). Too high leaves documents as scanned; too low whitens photo highlights.
+- JPEG: gray/color pages quality 75 (default of IJG libjpeg and Pillow) in every scan mode except Photo/As scanned, whatever is on the page; those two 90 (`pdf.NON_DOCUMENT_MODES`), Huffman `optimize` (lossless, ≈5% smaller at 90). 25 sides of various types of scans (2026-12-23): 859 KB per gray side at 90 before, 502 KB now; color 915 → 527 KB. Tesseract reads as much at 75 as at 90 (summed word confidence 5692 against 5674, 5685 uncompressed). Owner compared the most changed spots of four pages, enlarged: no visible difference. Re-encoding PDF JPEGs afterwards (OCRmyPDF `--optimize 2/3`) compresses twice.
 
 ### Show-through
 
@@ -216,7 +217,7 @@ Scanner captures color only. Mac `SsSvcImgFrmwk.framework` bundles OpenCV/ONNX a
   6. Show window when paper is loaded, Show review after each scan, Debug mode.
   7. About (native window, icon/version/project link/Buy me a coffee image button, owner 2026-12-07), Check for updates, Quit.
 - Settings choices (owner, 2026-11-22): most processing by default, each switchable. As scanned is post-processing off. One mode menu prevents contradictory combinations. Quality Draft/Standard/High in order (ScanSnap Best fell below Excellent). Cap scan quality at 300 dpi until proven higher Wi-Fi capture; upsampling adds no detail.
-- `options.MODE_FIXES` sole per-mode overrides. `Options.in_effect` applies; `Options.fixed_by_mode` displays effective settings, disabled. `menubar.PROCESSING` ordered switch/value-submenu table builds `MenuBar.processing` via one loop. Settings snapshot at scan start, held through PDF save.
+- `options.MODE_FIXES` sole per-mode overrides of settings. `Options.in_effect` applies; `Options.fixed_by_mode` displays effective settings, disabled. `menubar.PROCESSING` ordered switch/value-submenu table builds `MenuBar.processing` via one loop. Settings snapshot at scan start, held through PDF save.
 
 ## Build, updates, release
 

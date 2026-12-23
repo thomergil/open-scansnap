@@ -293,7 +293,9 @@ class AssembleTest(unittest.TestCase):
             with (
                 self.subTest(show_through=show_through, mode=mode, cleaned=cleaned),
                 mock.patch.object(pages, "prepare", return_value=page) as prepare,
-                mock.patch.object(pdf, "save_page", return_value=self.tmp / "p"),
+                mock.patch.object(
+                    pdf, "save_page", return_value=self.tmp / "p"
+                ) as save,
             ):
                 options = replace(default, show_through=show_through, mode=mode)
                 side = job.SheetSide(plain, cleaned)
@@ -302,6 +304,7 @@ class AssembleTest(unittest.TestCase):
                 prepare.assert_called_once()
                 self.assertIs(prepare.call_args.args[0], decides)
                 self.assertIs(prepare.call_args.kwargs.get("print_from"), print_from)
+                save.assert_called_once_with(page, self.tmp, 1, options)
 
     def test_a_back_blank_once_cleaned_is_dropped(self):
         # a blank back with the front's print soaked through: blank by

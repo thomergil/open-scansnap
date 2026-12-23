@@ -126,7 +126,8 @@ class PrepareTest(unittest.TestCase):
                     page = self.shaded(shade, ink, mode=mode)
                     with tempfile.TemporaryDirectory() as tmp:
                         path = Path(tmp) / "page.pdf"
-                        pdf.write([pdf.save_page(page, Path(tmp), 1)], path, OPTIONS)
+                        saved = pdf.save_page(page, Path(tmp), 1, OPTIONS)
+                        pdf.write([saved], path, OPTIONS)
                         with pypdfium2.PdfDocument(path) as document:
                             text = document[0].get_textpage().get_text_bounded()
                     # each line three times in plain print, and once on the box
@@ -617,7 +618,8 @@ class PdfTest(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory() as tmp:
             saved = [
-                pdf.save_page(page, Path(tmp), n) for n, page in enumerate(prepared)
+                pdf.save_page(page, Path(tmp), n, OPTIONS)
+                for n, page in enumerate(prepared)
             ]
             out = Path(tmp) / "scan.pdf"
             out.touch()  # the scan command claims the name first

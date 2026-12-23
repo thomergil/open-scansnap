@@ -53,8 +53,10 @@ The scan settings control which steps run.
      a threshold of their own. Store black and white at twice the color and gray
      resolution to keep letter edges smooth.
 5. **OCRmyPDF** adds searchable text. Black-and-white pages use lossless CCITT G4.
-   Gray and color pages use JPEG. `openscansnap.ocrboxes`, its plugin, lets
-   Tesseract read the words on shaded boxes.
+   Gray and color pages use JPEG: quality 90 in the Photo and As scanned modes,
+   75 (libjpeg’s default) in every other mode, whatever is on the page. The
+   OCRmyPDF plugin `openscansnap.ocrboxes` lets Tesseract read the words on
+   shaded boxes.
 
 If scanning fails mid-batch, the PDF contains completed sides and the app
 reports the interruption. If the PDF cannot be written, the app reports where

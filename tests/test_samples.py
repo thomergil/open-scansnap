@@ -167,11 +167,11 @@ class SamplesTest(unittest.TestCase):
         tilts = {}
         save_page = pdf.save_page
 
-        def save_with_tilt(page, directory, number):
+        def save_with_tilt(page, directory, number, options):
             radians = pages.text_tilt(page.image)
             if radians is not None:
                 tilts[number] = float(np.degrees(radians))
-            return save_page(page, directory, number)
+            return save_page(page, directory, number, options)
 
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
