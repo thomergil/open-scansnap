@@ -43,7 +43,7 @@ SPARKLE=$B/sparkle
 mkdir -p "$SPARKLE"
 tar -xJf "$SPARKLE_ARCHIVE" -C "$SPARKLE"
 
-# Tesseract's language data besides English: each file of
+# Tesseract's language data: each file of
 # packaging/macos/languages.txt, from tessdata_fast at its commit, checked
 LANGUAGE_LIST=packaging/macos/languages.txt
 TESSDATA_COMMIT=$(sed -n 's/^# commit //p' "$LANGUAGE_LIST")
@@ -78,18 +78,24 @@ LICENSES=$PWD/$B/Licenses
 # the app runs on Python (CPython: python/ holds the packages, and macOS
 # folder names ignore case) and PyInstaller's bootloader, and carries both
 PYTHON_LICENSE=$("$VPY" -c 'import sysconfig; print(sysconfig.get_path("stdlib") + "/LICENSE.txt")')
+# the modules of Python that load Homebrew libraries and that the app uses
+PYTHON_MODULES=$("$VPY" -c 'import sysconfig; print(sysconfig.get_path("platstdlib") + "/lib-dynload")')
 "$VPY" packaging/macos/licenses.py "$LICENSES" --other "Sparkle=$SPARKLE/LICENSE" \
   --other "tessdata_fast=$LANGUAGE_DIR/LICENSE" --other "CPython=$PYTHON_LICENSE" \
   "$@" --python pyinstaller \
   sane-prefix/bin/scanimage sane-prefix/lib/libsane.1.dylib \
-  sane-prefix/lib/sane/libsane-fujitsu.1.so "$TESSERACT_PREFIX/bin/tesseract"
+  sane-prefix/lib/sane/libsane-fujitsu.1.so "$TESSERACT_PREFIX/bin/tesseract" \
+  "$PYTHON_MODULES"/_ssl.*.so "$PYTHON_MODULES"/_decimal.*.so "$PYTHON_MODULES"/_lzma.*.so
 ICON=$PWD/$B/$APP_NAME.icns
 "$VPY" packaging/macos/icon.py "$ICON"
 ICON=$ICON LICENSES=$LICENSES TESSERACT_PREFIX=$TESSERACT_PREFIX LANGUAGE_DIR=$LANGUAGE_DIR \
   "$B/venv/bin/pyinstaller" --noconfirm --clean --log-level WARN \
   --distpath "$B/dist" --workpath "$B/work" packaging/macos/OpenScanSnap.spec
-"$VPY" packaging/macos/fix_links.py "$APP"
 ditto "$SPARKLE/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
+SANE_BUILT_FOR=$(sane-prefix/bin/sane-config --prefix)
+"$VPY" packaging/macos/slim_app.py "$APP" --private-path "$PWD" \
+  --private-path "$(dirname "$SANE_BUILT_FOR")"
+"$VPY" packaging/macos/check_app.py "$APP"
 
 if [ "$SIGNING_IDENTITY" = - ]; then
   echo "No Developer ID identity: signing ad-hoc." >&2
@@ -118,7 +124,8 @@ PATH="$PWD/packaging/macos/dmg-tools:$B/dmg-venv/bin:$PATH" \
 VOLUME=$(mktemp -d)
 hdiutil attach "$DMG" -readonly -nobrowse -noautoopen -mountpoint "$VOLUME" -quiet
 if ! "$DMG_PY" packaging/macos/check_dmg_layout.py "$VOLUME" "$APP_NAME.app" \
-  || ! codesign --verify --deep --strict "$VOLUME/$APP_NAME.app"; then
+  || ! codesign --verify --deep --strict "$VOLUME/$APP_NAME.app" \
+  || ! "$VPY" packaging/macos/check_app.py "$APP" --image "$DMG"; then
   hdiutil detach "$VOLUME" -quiet
   exit 1
 fi

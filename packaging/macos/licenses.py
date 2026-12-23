@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 VENDORED = Path(__file__).with_name("licenses")
 SANE = ROOT / "sane-backends"
 SANE_UPSTREAM = "https://gitlab.com/sane-project/backends"
-LICENSE_FILE = re.compile(r"^(LICEN[CS]E|COPYING|NOTICE)", re.IGNORECASE)
+LICENSE_FILE = re.compile(r"^(LICEN[CS]E|COPYING|COPYRIGHT|NOTICE)", re.IGNORECASE)
 CODE_SUFFIXES = {".py", ".pyc", ".so", ".dylib"}  # e.g. pyobjc's copying module
 
 
@@ -89,6 +89,12 @@ def copy_formula_license(formula: str, prefix: Path, out: Path) -> None:
         shutil.copy(f, target / f.name)
 
 
+def metadata_licenses(path) -> bool:
+    """Whether path is one of the license texts a wheel lists as such."""
+    folder, *inside = path.parts
+    return folder.endswith(".dist-info") and inside[0] == "licenses"
+
+
 def copy_python_licenses(
     out: Path, extra: list[str] | tuple[str, ...] = ()
 ) -> list[tuple[str, str]]:
@@ -117,18 +123,24 @@ def copy_python_licenses(
             ),
             (meta.get("License") or "").splitlines()[0] if meta.get("License") else "",
         )
-        files = [f for f in dist.files or [] if is_license(f)]
-        if not files and not kind:
-            raise MissingLicense(f"no license for Python package {name}")
-        target = out / name
-        target.mkdir(parents=True, exist_ok=True)
-        for f in files:
-            dest = target / f.name
-            if dest.exists():  # several license files of the same name
-                dest = target / f"{f.parent.name}-{f.name}"
-            shutil.copy(f.locate(), dest)
+        files = {
+            Path(*f.parts[f.parts.index("licenses") + 1 :])  # as the package has them
+            if metadata_licenses(f)
+            else Path(*f.parts[-2:]): f.locate()
+            for f in dist.files or []
+            if metadata_licenses(f)
+            or (is_license(f) and ".dSYM/" not in str(f))  # a debugger's files
+        }
+        vendored = VENDORED / "python" / name
+        files |= {Path(f.name): f for f in vendored.glob("*.txt")}
         if not files:
-            (target / "LICENSE.txt").write_text(f"{name}: {kind}\n")
+            raise MissingLicense(
+                f"no license for Python package {name}; add {vendored}"
+            )
+        for relative, source in files.items():
+            dest = out / name / relative
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, dest)
         listed.append((name, kind or "see files"))
     return listed
 
@@ -205,10 +217,16 @@ def main(
         f"Built from {SANE_UPSTREAM} at commit {base}, with the changes",
         "in sane-backends/sane-backends-wifi.patch (the ScanSnap Wi-Fi support).",
         "",
-        "## Tesseract and the libraries the native programs load (homebrew/)",
-        "",
-        *[f"- {formula}" for formula in formulae],
-        "",
+        *(
+            (
+                "## Tesseract and the libraries the native programs load (homebrew/)",
+                "",
+                *(f"- {formula}" for formula in formulae),
+                "",
+            )
+            if formulae
+            else ()
+        ),
         *(
             line
             for name in others
@@ -225,6 +243,11 @@ def main(
         "",
         f"{', '.join(REPLACEABLE_MODULES)} (LGPL) are stored as plain Python files in the app,",
         "so they can be replaced.",
+        "",
+        "Compiled into these packages, with their licenses in the same folders: libxml2,",
+        "libxslt and GNU libiconv (LGPL-2.1-or-later) in lxml, HarfBuzz in uharfbuzz,",
+        "PDFium in pypdfium2. Source: https://github.com/lxml/lxml, whose build fetches",
+        "the libraries, and https://ftp.gnu.org/gnu/libiconv/.",
         "",
     ]
     (out / "NOTICE.md").write_text("\n".join(notice))

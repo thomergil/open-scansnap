@@ -45,6 +45,7 @@ such exception. Its signer must still be Cirrus Labs, team `9M2P8L4D89`, as
 before the move.
 
 ```sh
+set -eu
 tools=build/cache/tart-2.43.0
 mkdir -p "$tools"
 curl -fsSL https://github.com/openai/tart/releases/download/2.43.0/tart.tar.gz -o "$tools/tart.tar.gz"
@@ -81,18 +82,16 @@ on main. Prepare
 Keep regression samples in the ignored samples directory. Run the checks with
 the development environment and Wi-Fi SANE build installed.
 
-Homebrew's Tesseract has only English. The tests on private samples need every
-bundled language, so the block below collects them in `$root/tessdata`.
-
 The blocks share their variables. A shell that loses them between commands, as
 an agent's does, must save them with `declare -p NAME... > build/release.env`
-after each block, and start the next with `set -eu; source build/release.env`. Run
+after each block, and start the next with
+`set -euo pipefail; umask 022; source build/release.env`. Run
 the blocks with `/bin/bash`: zsh reads the `:r` in `$final:ro` as a modifier.
 
 ```sh
 set -eu
 set -o pipefail
-umask 077
+umask 022
 repo=$PWD
 version=$(.venv/bin/python -c 'import openscansnap; print(openscansnap.__version__)')
 commit=$(git rev-parse HEAD)
@@ -122,13 +121,7 @@ done
 (cd "$languages" && grep -v '^#' "$list" | shasum -a 256 -c -)
 ruff check .
 ruff format --check .
-mkdir "$root/tessdata"
-ln -s /opt/homebrew/share/tessdata/* "$languages"/*.traineddata "$root/tessdata/"
-export TESSDATA_PREFIX="$root/tessdata"
-.venv/bin/python -m pytest -n 4 --ignore tests/test_samples.py & general=$!
-.venv/bin/python -m pytest -n 7 tests/test_samples.py
-wait "$general"
-unset TESSDATA_PREFIX
+.venv/bin/python -m pytest --ignore tests/test_samples.py
 ```
 
 ## Build for Ventura
@@ -176,6 +169,38 @@ otool -L "$project/sane-prefix/lib/sane/libsane-fujitsu.1.so"
 
 Confirm configure found JPEG and libusb and both appear in the linked libraries.
 
+Tesseract is built here because Conda-forge's can download pages and open
+archives. The app does neither, and that code brings 40 MB of libraries, one of
+them GPL. OpenMP goes in as `-Wp,-fopenmp`: libtool drops `-Xpreprocessor`.
+
+```sh
+tesseract="$root/tesseract"
+archive=build/cache/tesseract-5.5.6.tar.gz
+test -f "$archive" || curl -fsSL https://github.com/tesseract-ocr/tesseract/archive/5.5.6.tar.gz -o "$archive"
+echo "0344a7f4dee60cb59aa3898537db71e704657e7ed5d1ab3d4abf21f15c8a6cdd  $archive" | shasum -a 256 -c -
+mkdir "$root/tesseract-source"
+tar -xzf "$archive" -C "$root/tesseract-source" --strip-components 1
+(
+  cd "$root/tesseract-source"
+  export MACOSX_DEPLOYMENT_TARGET=13.0
+  export PATH="$prefix/bin:$PATH" PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig"
+  ./autogen.sh
+  ./configure --prefix="$tesseract" --disable-static --disable-graphics \
+    --disable-doc --without-archive --without-curl CPPFLAGS="-I$prefix/include" \
+    LDFLAGS="-L$prefix/lib -Wl,-rpath,$prefix/lib" LIBS=-lomp \
+    ac_cv_prog_cxx_openmp=-Wp,-fopenmp
+  make -j6
+  make install
+)
+"$tesseract/bin/tesseract" --version | tee "$root/tesseract-version.txt"
+grep -q NEON "$root/tesseract-version.txt"
+grep -q OpenMP "$root/tesseract-version.txt"
+! grep -E 'libarchive|libcurl' "$root/tesseract-version.txt" || exit 1
+```
+
+Keep it at the version the tests use, Homebrew's: 5.5.5 misses text that 5.5.6
+reads.
+
 ## Package and check the app
 
 Run PyInstaller from the staged source. Compare the bundled SANE source with
@@ -191,33 +216,18 @@ cd "$project"
 "$py" packaging/macos/licenses.py "$output/Licenses" --python pyinstaller \
   --other "Sparkle=$sparkle/LICENSE" \
   --other "tessdata_fast=$languages/LICENSE" \
+  --other "Tesseract=$root/tesseract-source/LICENSE" \
   "$project/sane-prefix/bin/scanimage" "$project/sane-prefix/lib/libsane.1.dylib" \
-  "$project/sane-prefix/lib/sane/libsane-fujitsu.1.so" "$prefix/bin/tesseract"
-"$py" - "$prefix" "$output/Licenses" <<'PY'
-import json
-from pathlib import Path
-import shutil
-import sys
-
-prefix = Path(sys.argv[1])
-out = Path(sys.argv[2])
-notices = []
-for record in sorted((prefix / 'conda-meta').glob('*.json')):
-    data = json.loads(record.read_text())
-    source = Path(data['extracted_package_dir']) / 'info/licenses'
-    if source.is_dir():
-        shutil.copytree(source, out / 'conda' / data['name'], dirs_exist_ok=True)
-        notices.append(f"- {data['name']} {data['version']} ({data.get('license', 'see files')})")
-with (out / 'NOTICE.md').open('a') as manifest:
-    manifest.write('\n## Conda-forge packages (conda/)\n\n' + '\n'.join(notices) + '\n')
-PY
+  "$project/sane-prefix/lib/sane/libsane-fujitsu.1.so" "$tesseract/bin/tesseract"
 "$py" packaging/macos/icon.py "$output/Open ScanSnap.icns"
 CONDA_PREFIX="$prefix" ICON="$output/Open ScanSnap.icns" LICENSES="$output/Licenses" \
-  TESSERACT_PREFIX="$prefix" LANGUAGE_DIR="$languages" \
+  TESSERACT_PREFIX="$tesseract" LANGUAGE_DIR="$languages" \
   "$py" -m PyInstaller --noconfirm --clean --log-level WARN \
   --distpath "$output/dist" --workpath "$output/work" packaging/macos/OpenScanSnap.spec
-"$py" packaging/macos/fix_links.py "$app"
 ditto "$sparkle/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
+"$py" packaging/macos/slim_app.py "$app" --private-path "$root"
+"$py" packaging/macos/conda_licenses.py "$prefix" "$app"
+"$py" packaging/macos/check_app.py "$app" --runs-on 13.0
 codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict "$app"
 "$app/Contents/Frameworks/sane-prefix/bin/scanimage" -V
@@ -226,42 +236,27 @@ codesign --verify --deep --strict "$app"
 cmp "$patch" "$output/Licenses/sane-backends/sane-backends-wifi.patch"
 ```
 
-Check the deployment target of every native binary, including nested frameworks.
+The tests on private samples run on the app's own Tesseract. Homebrew's
+has fewer languages and can be another version, so it can read a page
+differently.
 
 ```sh
-"$py" - "$candidate" <<'PY'
-import sys
-from pathlib import Path
-from macholib.MachO import MachO
-from macholib.mach_o import LC_BUILD_VERSION, LC_VERSION_MIN_MACOSX
-
-count = 0
-for path in Path(sys.argv[1]).rglob("*"):
-    if path.is_symlink() or not path.is_file():
-        continue
-    with path.open("rb") as stream:
-        if stream.read(4).hex() not in {"cffaedfe", "cafebabe", "cafebabf"}:
-            continue
-    arm = [h for h in MachO(str(path)).headers if h.header.cputype == 0x100000C]
-    if not arm:
-        sys.exit(f"No ARM64 slice in {path}")
-    for header in arm:
-        targets = [data.minos if cmd.cmd == LC_BUILD_VERSION else data.version
-                   for cmd, data, _ in header.commands
-                   if cmd.cmd in (LC_BUILD_VERSION, LC_VERSION_MIN_MACOSX)]
-        if not targets or max(targets) > 13 << 16:
-            sys.exit(f"Check deployment target of {path}: {targets}")
-        count += 1
-if not count:
-    sys.exit("No native binaries found")
-print(f"Verified {count} ARM64 slices")
-PY
+(
+  bundled="$candidate/Contents/Frameworks/tesseract"
+  export PATH="$bundled/bin:$PATH" TESSDATA_PREFIX="$bundled/share/tessdata"
+  .venv/bin/python -m pytest -n 10 tests/test_samples.py
+)
 ```
+
+`check_app.py` fails if a library is in the app twice or nothing loads it, if a
+native file needs a newer macOS or a file the app lacks, if a file names a
+folder of this Mac or cannot be read by its other users, and if the app or its
+disk image outgrew `LARGEST_APP_MB` or `LARGEST_IMAGE_MB`. Fix the cause; never
+leave the check out. Raise a limit only for something the app needs.
 
 ## Sign with Developer ID
 
-Keep the supplemental licenses below in sync with the Conda lock. If multiple
-Developer ID Application identities are present, select the one for the
+If multiple Developer ID Application identities are present, select the one for the
 notarization team explicitly.
 
 ```sh
@@ -270,44 +265,11 @@ app="$final/Open ScanSnap.app"
 dmg="$final/OpenScanSnap-$version.dmg"
 mkdir "$final"
 ditto "$candidate" "$app"
-licenses="$app/Contents/Resources/Licenses"
-conda_licenses="$licenses/conda"
-mkdir -p "$conda_licenses/libgcc" "$conda_licenses/libgfortran5" "$conda_licenses/libfreetype6" "$conda_licenses/libsqlite"
-gcc_source=https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-16.2.0
-curl -fsSL --retry 2 "$gcc_source/COPYING3" -o "$conda_licenses/libgcc/COPYING3"
-curl -fsSL --retry 2 "$gcc_source/COPYING.RUNTIME" -o "$conda_licenses/libgcc/COPYING.RUNTIME"
-cp "$conda_licenses/libgcc/COPYING3" "$conda_licenses/libgcc/COPYING.RUNTIME" "$conda_licenses/libgfortran5/"
-curl -fsSL --retry 2 https://raw.githubusercontent.com/freetype/freetype/VER-2-15-0/docs/FTL.TXT -o "$conda_licenses/libfreetype6/FTL.TXT"
-printf '%s\n' 'SQLite is dedicated to the public domain.' 'See https://www.sqlite.org/copyright.html for the authors’ dedication.' > "$conda_licenses/libsqlite/NOTICE.txt"
-"$prefix/bin/python" - "$prefix" "$licenses" <<'PY'
-import json
-from pathlib import Path
-import shutil
-import sys
-
-prefix, licenses = map(Path, sys.argv[1:])
-notice = licenses / 'NOTICE.md'
-text = notice.read_text().replace(
-    '## Tesseract and the libraries the native programs load (homebrew/)\n\n\n', ''
-)
-text += '\n- libfreetype6 2.15.0 (FreeType Project License)\n'
-text += '- libgcc and libgfortran5 16.2.0 (GPL-3.0 with GCC Runtime Library Exception 3.1)\n'
-text += '- libsqlite 3.55.0 (public domain)\n'
-text += '\nThis software includes work by the FreeType Project (https://freetype.org).\n'
-text += '\nGCC runtime source: https://ftp.gnu.org/gnu/gcc/gcc-16.2.0/gcc-16.2.0.tar.gz\n'
-text += 'The conda-forge binary packages and their build recipes are linked below.\n'
-for name in ('libgcc', 'libgfortran5'):
-    record = next((prefix / 'conda-meta').glob(f'{name}-[0-9]*.json'))
-    data = json.loads(record.read_text())
-    recipe = Path(data['extracted_package_dir']) / 'info/recipe'
-    shutil.copytree(recipe, licenses / 'conda' / name / 'recipe')
-    text += f'\n- {name}: {data["url"]}\n'
-notice.write_text(text)
-PY
 signer=$(security find-identity -v -p codesigning | awk -F'"' '/Developer ID Application/ { print $2 }')
 [ -n "$signer" ] && [ "$(echo "$signer" | wc -l)" -eq 1 ] || exit 1
 codesign --force --deep --options runtime --timestamp --entitlements packaging/macos/entitlements.plist --sign "$signer" "$app"
 codesign --verify --deep --strict "$app"
+"$py" packaging/macos/check_app.py "$app" --runs-on 13.0
 "$app/Contents/Frameworks/sane-prefix/bin/scanimage" -V
 "$app/Contents/MacOS/Open ScanSnap" --self-test
 ```
@@ -331,6 +293,7 @@ mkdir "$volume"
   codesign --verify --deep --strict "$volume/Open ScanSnap.app"
 )
 codesign --force --timestamp --sign "$signer" "$dmg"
+"$py" packaging/macos/check_app.py "$app" --runs-on 13.0 --image "$dmg"
 ```
 
 Require Apple's `Accepted` status. If the connection drops, use

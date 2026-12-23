@@ -84,7 +84,8 @@ Open ScanSnap uses the MIT license. Bundled components keep their own licenses, 
 
 Bram Heerink’s project first reverse-engineered the scanner’s Wi-Fi protocol. [bramheerink/scansnap](https://github.com/bramheerink/scansnap)
 
-The app bundles this free software.
+The app bundles this free software. Its `Contents/Resources/Licenses/NOTICE.md`
+lists every part with its license.
 
 - **Scanning** — [SANE](https://gitlab.com/sane-project/backends)
   (`sane-backends`, GPL-2.0-or-later with the SANE exception) and libusb.
@@ -106,10 +107,11 @@ The app bundles this free software.
   [PyObjC](https://github.com/ronaldoussoren/pyobjc),
   [Sparkle](https://sparkle-project.org/) for updates,
   [PyInstaller](https://pyinstaller.org/) for bundling, psutil, tomli-w,
-  and Tesseract’s compression libraries libarchive, xz, zstd, lz4, and libb2.
+  OpenBLAS, OpenSSL, FreeType, Little CMS, the GCC and LLVM runtimes, and the
+  compression libraries xz and zstd.
 - **Python dependencies** — annotated-types, attrs, cffi, charset-normalizer,
-  cryptography, jsonschema, jsonschema-specifications, lazy-loader, lxml,
-  markdown-it-py, mdurl, networkx, packaging, pluggy, pycparser, pydantic,
+  cryptography, jsonschema, jsonschema-specifications, lazy-loader, lxml
+  with libxml2, libxslt and libiconv, markdown-it-py, mdurl, networkx, packaging, pluggy, pycparser, pydantic,
   pydantic-core, Pygments, referencing, rich, rpds-py, typing-extensions,
   and typing-inspection.
 

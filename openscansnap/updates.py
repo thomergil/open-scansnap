@@ -20,16 +20,21 @@ log = logging.getLogger(__name__)
 FRAMEWORK = "Sparkle.framework"
 
 
+def load() -> None:
+    """Load Sparkle from the built app; ImportError if it is not there."""
+    # sys.executable is Contents/MacOS/<app>; frameworks are beside MacOS
+    path = Path(sys.executable).resolve().parent.parent / "Frameworks" / FRAMEWORK
+    objc.loadBundle("Sparkle", globals(), bundle_path=str(path))
+
+
 def updater():
     """Sparkle's standard updater, started; None outside the built app."""
     if not bundle.FROZEN:
         return None
-    # sys.executable is Contents/MacOS/<app>; frameworks are beside MacOS
-    path = Path(sys.executable).resolve().parent.parent / "Frameworks" / FRAMEWORK
     try:
-        objc.loadBundle("Sparkle", globals(), bundle_path=str(path))
+        load()
     except ImportError as e:
-        log.error("updates unavailable: cannot load %s: %s", path, e)
+        log.error("updates unavailable: cannot load %s: %s", FRAMEWORK, e)
         return None
     controller = objc.lookUpClass("SPUStandardUpdaterController")
     return (

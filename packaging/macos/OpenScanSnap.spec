@@ -10,7 +10,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, SPECPATH)
 import languagelist  # noqa: E402
 from licenses import REPLACEABLE_MODULES  # noqa: E402
-from openscansnap import APP_NAME, BUNDLE_ID, __version__, bundle, pages  # noqa: E402
+from openscansnap import APP_NAME, BUNDLE_ID, __version__, bundle  # noqa: E402
 
 MIN_MACOS = "13.0"  # SMAppService, for opening at login
 DEVELOPMENT_REGION = "en"
@@ -21,8 +21,7 @@ LOCAL_NETWORK_USAGE = f"{APP_NAME} talks to your ScanSnap scanner over the local
 UPDATE_FEED = "https://github.com/thomergil/open-scansnap/releases/latest/download/appcast.xml"
 UPDATE_PUBLIC_KEY = "NfcKGFO/rbE7NQkQpTA1ADi/wZsgp9M2Vlnqa8NlaUA="
 TESSDATA = os.path.join(os.environ["TESSERACT_PREFIX"], "share", "tessdata")
-LANGUAGES = ("eng", pages.ORIENTATION_DATA)  # English text, and orientation detection
-# the other languages: packaging/macos/languages.txt, checked by the build
+# the files of packaging/macos/languages.txt, checked by the build
 LANGUAGE_DIR = os.environ["LANGUAGE_DIR"]
 
 # In the same places inside the app as in the checkout (openscansnap/bundle.py)
@@ -35,7 +34,6 @@ binaries = [
 datas = [
     (os.path.join(ROOT, "openscansnap", "defaults.toml"), "openscansnap"),
     (os.path.join(ROOT, "openscansnap", "buy-me-a-coffee.png"), "openscansnap"),
-    *[(os.path.join(TESSDATA, f"{language}.traineddata"), "tesseract/share/tessdata") for language in LANGUAGES],
     # output formats (tsv, hocr, pdf) and the font of the PDF text layer
     (os.path.join(TESSDATA, "configs"), "tesseract/share/tessdata/configs"),
     (os.path.join(TESSDATA, "tessconfigs"), "tesseract/share/tessdata/tessconfigs"),
@@ -51,6 +49,16 @@ datas = [
     *collect_data_files("py3langid"),  # its language model
 ]
 
+# Packages that others import only for work the app never does
+UNUSED = [
+    "tkinter",
+    "setuptools",  # cffi, to compile extensions
+    # editing in the Python prompt and debugger; readline is GPL-3.0
+    *("readline", "curses", "_curses", "_curses_panel"),
+    # rich, to color source code; it finds the languages through _mapping
+    *(set(collect_submodules("pygments.lexers")) - {"pygments.lexers", "pygments.lexers._mapping"}),
+]
+
 a = Analysis(
     [os.path.join(SPECPATH, "entry.py")],
     pathex=[ROOT],
@@ -58,9 +66,12 @@ a = Analysis(
     datas=datas,
     # OCRmyPDF loads its built-in plugins by name
     hiddenimports=["ServiceManagement", "PyObjCTools.AppHelper", *collect_submodules("ocrmypdf")],
-    excludes=["tkinter"],
+    excludes=UNUSED,
     module_collection_mode={module: "py" for module in REPLACEABLE_MODULES},
 )
+# pdfminer's character maps for Chinese, Japanese and Korean text already in
+# a PDF; OCRmyPDF uses it to read the PDFs it is given, which hold only images
+a.datas = [data for data in a.datas if not data[0].startswith("pdfminer/cmap/")]
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name=APP_NAME, console=False, argv_emulation=False,
           icon=os.environ["ICON"])

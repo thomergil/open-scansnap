@@ -1,4 +1,4 @@
-# Tesseract's language data bundled besides English, from tesseract-ocr/tessdata_fast
+# Tesseract's language data in the app, and osd for page direction, from tesseract-ocr/tessdata_fast
 # (Apache-2.0) at this commit; scripts/build-macos.sh downloads each file and
 # checks it against its SHA-256 here. Lines: SHA-256, two spaces, file name.
 # commit 87416418657359cb625c412a48b6e1d6d41c29bd
@@ -12,6 +12,7 @@ a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730  chi_sim.traine
 acb1fd074487a31d1294fcdfd7d7c673467ffd8aeacb2ccd61ebcbf04eb4e2fa  dan.traineddata
 19d219bbb6672c869d20a9636c6816a81eb9a71796cb93ebe0cb1530e2cdb22d  deu.traineddata
 4fba8a0b461038d51f1c20d043d4f2ac38c4e778f1b90830847f7bd8fa3ba726  ell.traineddata
+7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2  eng.traineddata
 db1c0a91208aff00d3cf1ed2c1d23f76419afd5f024688b4f71adc3f2ce4a505  fas.traineddata
 61a04cd62b507c3d9ae0e1cda399e6715ebf49dea9df47897c8acdcd3bd3e13c  fin.traineddata
 ced037562e8c80c13122dece28dd477d399af80911a28791a66a63ac1e3445ca  fra.traineddata
@@ -26,6 +27,7 @@ b8f89e1e785118dac4d51ae042c029a64edb5c3ee42ef73027a6d412748d8827  ita.traineddat
 e41a3e5febfec50c90371eb1cbb17a48b10cad387900e3420b1f134c1b766cba  msa.traineddata
 ced0e5e046a84c908a6aa7accbef9a232c4a5d9a8276691b81c6ee64d02963f6  nld.traineddata
 0451eb4f8049ae78196806bf878a389a2f40f1386fe038568cf4441226ba6ef2  nor.traineddata
+9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff  osd.traineddata
 c4476cdbc0e33d898d32345122b7be1cbf85ace15f920f06c7714756e1ef79b2  pol.traineddata
 c4932b937207a9514b7514d518b931a99938c02a28a5a5a553f8599ed58b7deb  por.traineddata
 9adfde6b51ba4b97efd10ea37c3070fd3fc2bad7815e81f5c3c198cd96216cc9  ron.traineddata

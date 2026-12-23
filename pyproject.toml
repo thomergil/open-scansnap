@@ -25,7 +25,7 @@ open-scansnap = "openscansnap.__main__:main"
 open-scansnap-app = "openscansnap.menubar:main"
 
 [dependency-groups]
-dev = ["pytest", "pytest-xdist"]
+dev = ["macholib", "pytest", "pytest-xdist"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

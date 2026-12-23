@@ -209,10 +209,9 @@ The menu writes `~/.config/open-scansnap/config.toml`. Defaults are in
 - The menu also sets the scans folder, **Show window when paper is loaded**,
   and **Debug mode**. Debug keeps raw sides in `~/Library/Logs/open-scansnap/raw`.
 
-The app bundles Tesseract data for common document languages, including
-English. See `packaging/macos/languages.txt` for the other languages. For a
-checkout, install data for each language with `brew install tesseract-lang`.
-The app reports missing data before scanning moves any paper.
+The app bundles Tesseract data for common document languages, listed in
+`packaging/macos/languages.txt`. For a checkout, install the data of all
+languages with `brew install tesseract-lang`. The app reports missing data before scanning moves any paper.
 
 ## Limits
 

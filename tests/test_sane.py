@@ -281,6 +281,12 @@ class ScanCommandTest(unittest.TestCase):
             folder = Path(tmp)
             side = folder / "page0001.tif"
             process = mock.Mock()
+            # a shell starts background jobs with SIGINT ignored, and scan
+            # leaves it so
+            self.addCleanup(
+                signal.signal, signal.SIGINT, signal.getsignal(signal.SIGINT)
+            )
+            signal.signal(signal.SIGINT, signal.default_int_handler)
 
             def start(*args, **kwargs):
                 side.touch()

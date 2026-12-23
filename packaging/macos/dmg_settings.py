@@ -8,7 +8,7 @@ from pathlib import Path
 application = defines["app"]  # noqa: F821 - supplied by dmgbuild
 files = [application]
 symlinks = {"Applications": "/Applications"}
-format = "UDZO"
+format = "ULMO"  # LZMA, the smallest; macOS 10.15 and later read it
 background = defines["background"]  # noqa: F821
 window_rect = ((100, 100), (640, 350))  # dmg_background.WINDOW
 default_view = "icon-view"

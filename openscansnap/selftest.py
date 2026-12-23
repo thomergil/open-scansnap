@@ -1,10 +1,13 @@
-"""Check that this installation can turn a scanned page into a searchable
-PDF: page decisions, Tesseract, Leptonica and OCRmyPDF, with no scanner. The macOS build
-runs it inside the finished app (--self-test), where a missing piece of the
-bundle shows up only at run time.
+"""Check that this installation is whole: every module loads, and a scanned
+page becomes a searchable PDF through the page decisions, Tesseract, Leptonica
+and OCRmyPDF, with no scanner. The macOS build runs it inside the finished app
+(--self-test), where a missing piece of the bundle shows up only at run time.
 """
 
+import ctypes
+import importlib
 import math
+import pkgutil
 import sys
 import tempfile
 from dataclasses import replace
@@ -13,7 +16,7 @@ from pathlib import Path
 import pypdfium2
 from PIL import Image, ImageDraw, ImageFont
 
-from . import bundle, config, languages, pages, pdf
+from . import bundle, config, languages, pages, pdf, updates
 
 LANGUAGE = "eng"  # bundled; the self-test page is English
 
@@ -24,10 +27,26 @@ FONT_PIXELS = 60
 TURN_DEGREES, TURN_TOLERANCE = 1.0, 0.1
 
 
+def load_everything() -> None:
+    """Import the modules of the app, and what each of them needs; in the
+    app, load SANE, its backend and Sparkle too, which the app opens itself."""
+    names = {m.name for m in pkgutil.iter_modules([str(Path(__file__).parent)])}
+    if "menubar" not in names:
+        raise RuntimeError(f"the app's modules are not listed: {sorted(names)}")
+    for name in names - {"__main__"}:
+        importlib.import_module(f"{__package__}.{name}")
+    if bundle.FROZEN:
+        ctypes.CDLL(str(bundle.LIBSANE))
+        if not bundle.wifi_capable():
+            raise RuntimeError("the scanner driver does not load or lacks Wi-Fi")
+        updates.load()
+
+
 def run() -> None:
     """Raise if a letter-size page of English text is not detected as
     English, or does not come out as a black and white PDF page whose text
     layer holds the text."""
+    load_everything()
     bundle.use_bundled_tools()
     image = Image.new("RGB", LETTER, (250, 250, 250))
     draw = ImageDraw.Draw(image)

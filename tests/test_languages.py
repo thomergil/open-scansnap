@@ -187,9 +187,7 @@ class DetectTest(unittest.TestCase):
 
 class BundledTest(unittest.TestCase):
     def test_every_bundled_language_can_be_detected(self):
-        bundled = {
-            name.removesuffix(languagelist.DATA) for name in languagelist.data_files()
-        } | {"eng"}  # with Tesseract itself
+        bundled = languagelist.languages()
         self.assertEqual(set(languages.ISO), bundled)
         self.assertEqual(set().union(*languages.SCRIPT_LANGUAGES.values()), bundled)
 
