@@ -101,7 +101,7 @@ lists every part with its license.
   [img2pdf](https://gitlab.mister-muffin.de/josch/img2pdf),
   [pikepdf](https://github.com/pikepdf/pikepdf) with QPDF,
   [pypdfium2](https://github.com/pypdfium2-team/pypdfium2) with PDFium,
-  fpdf2, fontTools, uharfbuzz with HarfBuzz, pdfminer.six, imageio, tifffile,
+  fpdf2, fontTools, uharfbuzz with HarfBuzz, pdfminer.six,
   libjpeg-turbo, libpng, libtiff, giflib, WebP, and OpenJPEG.
 - **App** — [Python](https://www.python.org/),
   [PyObjC](https://github.com/ronaldoussoren/pyobjc),
@@ -110,10 +110,10 @@ lists every part with its license.
   OpenBLAS, OpenSSL, FreeType, Little CMS, the GCC and LLVM runtimes, and the
   compression libraries xz and zstd.
 - **Python dependencies** — annotated-types, attrs, cffi, charset-normalizer,
-  cryptography, jsonschema, jsonschema-specifications, lazy-loader, lxml
-  with libxml2, libxslt and libiconv, markdown-it-py, mdurl, networkx, packaging, pluggy, pycparser, pydantic,
-  pydantic-core, Pygments, referencing, rich, rpds-py, typing-extensions,
-  and typing-inspection.
+  cryptography, jsonschema, jsonschema-specifications, lazy-loader, lxml with
+  libxml2, libxslt and libiconv, markdown-it-py, mdurl, packaging, pluggy,
+  pycparser, pydantic, pydantic-core, Pygments, referencing, rich, rpds-py,
+  typing-extensions, and typing-inspection.
 
 ScanSnap and ScanSnap Home are trademarks of PFU Limited, a Ricoh company. Open ScanSnap is not affiliated with or endorsed by PFU or Ricoh. Mac and macOS are trademarks of Apple Inc.
 

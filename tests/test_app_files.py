@@ -2,7 +2,6 @@
 what the app does not need, and check_app.py finds what should not be there."""
 
 import dataclasses
-import json
 import platform
 import shutil
 import subprocess
@@ -15,8 +14,6 @@ from unittest import mock
 PACKAGING = Path(__file__).resolve().parent.parent / "packaging" / "macos"
 sys.path.insert(0, str(PACKAGING))
 import check_app
-import conda_licenses
-import licenses
 import nativefiles
 import slim_app
 
@@ -280,70 +277,30 @@ class AppFilesTest(unittest.TestCase):
         with mock.patch.object(check_app, "LARGEST_IMAGE_MB", 0):
             self.assertEqual(len(check_app.too_large(self.app, image)), 1)
 
-    def test_licenses_of_the_conda_packages_the_app_carries(self):
-        self.slim()
-        folder = self.app.with_name("conda")
-        (folder / "conda-meta").mkdir(parents=True)
-        folder_in_app = self.app / "Contents" / "Resources" / "Licenses"
-        folder_in_app.mkdir(parents=True)
-        (folder_in_app / "NOTICE.md").write_text("Notice\n")
-        for name, file in (
-            ("in-the-app", "lib/libname.1.dylib"),
-            ("only-builds", "bin/autoconf"),
-            ("libgcc", "lib/libname.1.dylib"),  # its license is ours to add
-            ("python-package", "site-packages/package/__init__.py"),
-            ("pip", "site-packages/pip/__init__.py"),
+    def test_python_modules_need_a_license(self):
+        texts = self.app / check_app.LICENSES / "python"
+        (texts / "pikepdf").mkdir(parents=True)
+        fine = {"pikepdf", "openscansnap", "json", "_sysconfigdata__darwin_darwin"}
+        with mock.patch.object(
+            check_app,
+            "packages_distributions",
+            return_value={
+                "pikepdf": ["pikepdf"],
+                "macholib": ["macholib"],
+                "PIL": ["Pillow"],
+            },
         ):
-            info = folder / name / "info" / "licenses"
-            if name == "libgcc":
-                (info.parent / "recipe").mkdir(parents=True)
-                (info.parent / "recipe" / "build.sh").touch()
-            else:
-                info.mkdir(parents=True)
-                (info / "LICENSE").write_text(name)
-            record = {
-                "name": name,
-                "version": "1",
-                "license": "GPL-3.0" if name == "libgcc" else "MIT",
-                "url": "https://example.com",
-                "files": [file],
-                "extracted_package_dir": str(folder / name),
-            }
-            (folder / "conda-meta" / f"{name}.json").write_text(json.dumps(record))
-        conda_licenses.main(folder, self.app)
-        self.assertEqual(
-            {path.name for path in (folder_in_app / "conda").iterdir()},
-            {"in-the-app", "libgcc", "python-package"},
-        )
-        self.assertTrue((folder_in_app / "conda/libgcc/gcc-runtime.txt").exists())
-        self.assertTrue((folder_in_app / "conda/libgcc/recipe/build.sh").exists())
-        notice = (folder_in_app / "NOTICE.md").read_text()
-        self.assertIn("- in-the-app 1 (MIT)", notice)
-        self.assertNotIn("only-builds", notice)
-        for lost in ("libgcc/info/recipe", "in-the-app/info"):
-            shutil.rmtree(folder / lost)
-            shutil.rmtree(folder_in_app / "conda")
-            with self.subTest(lost), self.assertRaises(SystemExit):
-                conda_licenses.main(folder, self.app)
-
-    def test_licenses_of_python_packages(self):
-        out = self.app.with_name("licenses")
-        listed = dict(licenses.copy_python_licenses(out))
-        # each has its text; these have none, or not all, in their packages
-        for name in listed:
-            self.assertTrue(any((out / name).rglob("*")), name)
-        for text in (
-            "pypdfium2/BUILD_LICENSES/pdfium.txt",
-            "uharfbuzz/HarfBuzz.txt",
-            "pyobjc-core/LICENSE.txt",
-            "lxml/libiconv-LGPL-2.1.txt",
-        ):
-            self.assertTrue((out / text).is_file(), text)
-        with (
-            mock.patch.object(licenses, "VENDORED", out / "none"),
-            self.assertRaises(licenses.MissingLicense),
-        ):
-            licenses.copy_python_licenses(out)
+            self.assertEqual(check_app.unlicensed(self.app, fine), [])
+            for module, message in (
+                ("PyInstaller", "the build tool PyInstaller is in the app"),
+                ("macholib", "the build tool macholib is in the app"),
+                ("PIL", "no license for PIL (pillow)"),
+                ("unheard_of", "no license for unheard_of (unknown)"),
+            ):
+                with self.subTest(module):
+                    self.assertEqual(
+                        check_app.unlicensed(self.app, fine | {module}), [message]
+                    )
 
     def test_no_app(self):
         shutil.rmtree(self.app)

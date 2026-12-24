@@ -1,5 +1,5 @@
-"""Collect the licenses of everything the macOS app bundles, and SANE's
-source changes, into one folder; run by scripts/build-macos.sh.
+"""Collect the licenses of what the macOS app bundles, and SANE's source
+changes, into one folder; run by scripts/build-macos.sh and RELEASE.md.
 
     python packaging/macos/licenses.py OUT_DIR [--other NAME=LICENSE_FILE]...
         [--python PACKAGE]... BINARY...
@@ -7,24 +7,36 @@ source changes, into one folder; run by scripts/build-macos.sh.
 BINARY: the native programs and libraries the app carries; the Homebrew
 libraries they load are found with otool and each one's license is copied
 from its Homebrew keg (or from packaging/macos/licenses/<formula>.txt when
-the keg has none). The Python packages are those in requirements.txt and
+the keg has none, or not all). The Python packages are those in requirements.txt and
 those named with --python (PyInstaller, whose bootloader the app runs on);
---other names any other component's license file (CPython's, Sparkle's). A
-component without a license stops the build.
+--other names any other component's license file (CPython's, Sparkle's). One of
+these without a license stops the build; check_app.py stops it when the app
+has a Python package that is none of these.
 """
 
+import json
 import re
 import shutil
 import subprocess
-from importlib.metadata import PackageNotFoundError, distribution
+from importlib.metadata import Distribution, PackageNotFoundError, distribution
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 VENDORED = Path(__file__).with_name("licenses")
 SANE = ROOT / "sane-backends"
 SANE_UPSTREAM = "https://gitlab.com/sane-project/backends"
+SANE_BASE = "dd28be84d55fa8551f661cbe57d11fb44e4050eb"  # the commit we changed
 LICENSE_FILE = re.compile(r"^(LICEN[CS]E|COPYING|COPYRIGHT|NOTICE)", re.IGNORECASE)
 CODE_SUFFIXES = {".py", ".pyc", ".so", ".dylib"}  # e.g. pyobjc's copying module
+
+
+# In a wheel's folder here: the licenses of the Rust crates compiled into it
+CRATES = "rust-crates.txt"
+# These build the app and must not be in it; PyInstaller is under the GPL, with
+# an exception for only the bootloader it puts in every app
+BUILD_TOOLS = ("PyInstaller", "altgraph", "macholib")
+# Of requirements.txt, but nothing in the app imports them
+NOT_IN_APP = {"imageio", "networkx", "tifffile"}
 
 
 def is_license(path) -> bool:
@@ -35,6 +47,9 @@ REQUIREMENT = re.compile(r"^([A-Za-z0-9_.-]+)==")
 # LGPL Python modules: the app stores them as plain .py files (not in
 # PyInstaller's archive), so a user can replace them as the LGPL requires
 REPLACEABLE_MODULES = ("img2pdf", "fpdf")  # fpdf is fpdf2's module
+
+
+MPL_SOURCES = {"ocrmypdf": "ocrmypdf/OCRmyPDF", "pikepdf": "pikepdf/pikepdf"}
 
 
 class MissingLicense(SystemExit):
@@ -77,10 +92,10 @@ def homebrew_formulae(binaries: list[Path], prefix: Path) -> set[str]:
 
 def copy_formula_license(formula: str, prefix: Path, out: Path) -> None:
     keg = (prefix / "opt" / formula).resolve()
-    files = [f for f in keg.iterdir() if is_license(f)]
+    files = [f for f in keg.iterdir() if is_license(f) and f.stat().st_size]
     vendored = VENDORED / f"{formula}.txt"
-    if not files and vendored.exists():
-        files = [vendored]
+    if vendored.exists():
+        files.append(vendored)
     if not files:
         raise MissingLicense(f"no license for Homebrew {formula}; add {vendored}")
     target = out / formula
@@ -89,10 +104,41 @@ def copy_formula_license(formula: str, prefix: Path, out: Path) -> None:
         shutil.copy(f, target / f.name)
 
 
-def metadata_licenses(path) -> bool:
-    """Whether path is one of the license texts a wheel lists as such."""
+def metadata_file(path, kind: str) -> bool:
+    """Whether path is in the folder of a wheel's metadata for kind."""
     folder, *inside = path.parts
-    return folder.endswith(".dist-info") and inside[0] == "licenses"
+    return folder.endswith(".dist-info") and inside[0] == kind
+
+
+def crates(dist: Distribution) -> list[tuple[str, str]]:
+    """The Rust crates, as (name, version), that a wheel says it contains,
+    but for the package's own."""
+    return sorted(
+        (part["name"], part["version"])
+        for f in dist.files or []
+        if metadata_file(f, "sboms") and f.suffix == ".json"
+        for part in json.loads(f.locate().read_text()).get("components", [])
+        if part.get("purl", "").startswith("pkg:cargo/")
+        and not part["name"].startswith(f"{dist.name}-")
+    )
+
+
+def package_files(name: str, dist: Distribution) -> dict[Path, Path]:
+    """Where each license text of a Python package goes, and where it is."""
+    files: dict[Path, Path] = {}
+    for f in dist.files or []:
+        if metadata_file(f, "licenses"):
+            relative = Path(*f.parts[f.parts.index("licenses") + 1 :])
+        elif is_license(f) and ".dSYM/" not in str(f):  # a debugger's files
+            relative = Path(*f.parts[1:]) if f.parts[1:] else Path(f)
+        else:
+            continue
+        files[relative] = Path(f.locate())
+    for f in sorted((VENDORED / "python" / name).glob("*.txt")):
+        if Path(f.name) in files:
+            raise MissingLicense(f"{name} has its own {f.name}; rename {f}")
+        files[Path(f.name)] = f
+    return {to: source for to, source in files.items() if source.stat().st_size}
 
 
 def copy_python_licenses(
@@ -104,7 +150,7 @@ def copy_python_licenses(
     names = [
         m[1]
         for line in (ROOT / "requirements.txt").read_text().splitlines()
-        if (m := REQUIREMENT.match(line))
+        if (m := REQUIREMENT.match(line)) and m[1] not in NOT_IN_APP
     ] + list(extra)
     listed = []
     for name in names:
@@ -113,7 +159,7 @@ def copy_python_licenses(
         except PackageNotFoundError as e:
             if name in extra:  # named because the app carries it
                 raise MissingLicense(f"{name} is not installed") from e
-            continue  # not for this platform
+            continue  # for another platform, or not installed here
         meta = dist.metadata
         kind = meta.get("License-Expression") or next(
             (
@@ -123,20 +169,19 @@ def copy_python_licenses(
             ),
             (meta.get("License") or "").splitlines()[0] if meta.get("License") else "",
         )
-        files = {
-            Path(*f.parts[f.parts.index("licenses") + 1 :])  # as the package has them
-            if metadata_licenses(f)
-            else Path(*f.parts[-2:]): f.locate()
-            for f in dist.files or []
-            if metadata_licenses(f)
-            or (is_license(f) and ".dSYM/" not in str(f))  # a debugger's files
-        }
-        vendored = VENDORED / "python" / name
-        files |= {Path(f.name): f for f in vendored.glob("*.txt")}
+        files = package_files(name, dist)
         if not files:
             raise MissingLicense(
-                f"no license for Python package {name}; add {vendored}"
+                f"no license for Python package {name}; add its text as a .txt"
+                f" file in {VENDORED / 'python' / name}/"
             )
+        texts = files.get(Path(CRATES))
+        known = set(texts.read_text().splitlines()) if texts else set()
+        for crate in map(" ".join, crates(dist)):
+            if not any(line.startswith(f"{crate}: ") for line in known):
+                raise MissingLicense(
+                    f"no license for {crate} in {name}; run rust_licenses.py"
+                )
         for relative, source in files.items():
             dest = out / name / relative
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -145,27 +190,40 @@ def copy_python_licenses(
     return listed
 
 
+def lxml_sources() -> list[str]:
+    """Where the source of lxml is, and of the libraries compiled into it."""
+    from lxml import etree
+
+    gnome = "https://download.gnome.org/sources"
+    parts = {
+        "libxml2": etree.LIBXML_COMPILED_VERSION,
+        "libxslt": etree.LIBXSLT_COMPILED_VERSION,
+    }
+    return [
+        f"https://github.com/lxml/lxml/tree/lxml-{distribution('lxml').version}",
+        "https://ftp.gnu.org/gnu/libiconv/libiconv-1.18.tar.gz",  # no version in lxml
+        *(
+            f"{gnome}/{name}/{major}.{minor}/{name}-{major}.{minor}.{patch}.tar.xz"
+            for name, (major, minor, patch) in parts.items()
+        ),
+    ]
+
+
 def sane_source(out: Path) -> str:
     """SANE's changes as a patch against the upstream commit they are based
     on; return that commit."""
-    base = subprocess.run(
-        ["git", "-C", str(SANE), "rev-parse", "HEAD"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
     tracked = subprocess.run(
-        ["git", "-C", str(SANE), "diff", "HEAD"],
+        ["git", "-C", str(SANE), "diff", SANE_BASE],
         capture_output=True,
         text=True,
         check=True,
     ).stdout
     added = subprocess.run(
-        ["git", "-C", str(SANE), "ls-files", "--others", "--exclude-standard"],
+        ["git", "-C", str(SANE), "ls-files", "-z", "--others", "--exclude-standard"],
         capture_output=True,
         text=True,
         check=True,
-    ).stdout.split()
+    ).stdout.split("\0")[:-1]
     new = "".join(
         # exits 1 because the files differ, as they always do here
         subprocess.run(
@@ -179,7 +237,7 @@ def sane_source(out: Path) -> str:
     (out / "sane-backends-wifi.patch").write_text(tracked + new)
     shutil.copy(SANE / "LICENSE", out / "LICENSE")
     shutil.copy(SANE / "COPYING", out / "COPYING")
-    return base
+    return SANE_BASE
 
 
 def main(
@@ -198,11 +256,13 @@ def main(
         copy_formula_license(formula, prefix, out / "homebrew")
     python = copy_python_licenses(out / "python", python_extra)
     for name, license_file in others.items():
-        (out / name).mkdir()
+        (out / name).mkdir(exist_ok=True)
         shutil.copy(license_file, out / name / license_file.name)
     sane = out / "sane-backends"
     sane.mkdir()
     base = sane_source(sane)
+    # CPython's own license leaves out the code of others in it
+    shutil.copytree(VENDORED / "CPython", out / "CPython", dirs_exist_ok=True)
     notice = [
         "# Open ScanSnap: licenses",
         "",
@@ -212,14 +272,17 @@ def main(
         "",
         "## SANE (sane-backends/)",
         "",
-        "scanimage, libsane and the fujitsu backend: GNU GPL version 2 or later, with the",
-        "SANE exception for programs that use the SANE libraries (sane-backends/LICENSE).",
-        f"Built from {SANE_UPSTREAM} at commit {base}, with the changes",
-        "in sane-backends/sane-backends-wifi.patch (the ScanSnap Wi-Fi support).",
+        "libsane and the fujitsu backend: GNU GPL version 2 or later, with the SANE",
+        "exception for programs that use the SANE libraries (sane-backends/LICENSE).",
+        "scanimage, a separate program that the app starts: GNU GPL version 2 or later.",
+        f"Built from {SANE_UPSTREAM} at commit {base}, which Open ScanSnap",
+        "changed in November and December 2026 to support ScanSnap over Wi-Fi; the changes",
+        "are in sane-backends/sane-backends-wifi.patch. Each release at",
+        "https://github.com/thomergil/open-scansnap/releases has the complete source.",
         "",
         *(
             (
-                "## Tesseract and the libraries the native programs load (homebrew/)",
+                "## Homebrew packages (homebrew/)",
                 "",
                 *(f"- {formula}" for formula in formulae),
                 "",
@@ -233,21 +296,37 @@ def main(
             for line in (
                 f"## {name} ({name}/)",
                 "",
-                f"{name} is bundled unchanged; its license is in {name}/.",
+                f"The license of {name} is in {name}/.",
                 "",
             )
         ),
+        "## Python (CPython/)",
+        "",
+        "The licenses of the code of others in Python are in CPython/.",
+        "",
         "## Python packages (python/)",
         "",
         *[f"- {name}: {kind}" for name, kind in python],
         "",
-        f"{', '.join(REPLACEABLE_MODULES)} (LGPL) are stored as plain Python files in the app,",
-        "so they can be replaced.",
+        "pyinstaller is only its bootloader, which its license lets every app carry.",
+        "",
+        f"The LGPL modules {' and '.join(REPLACEABLE_MODULES)} (from fpdf2) are plain Python files in the",
+        "app's Contents/Resources folder, so you can replace them.",
+        "",
+        "ocrmypdf and pikepdf are under the Mozilla Public License 2.0. Their source:",
+        *(
+            f"https://github.com/{project}/tree/v{distribution(name).version}"
+            for name, project in MPL_SOURCES.items()
+        ),
         "",
         "Compiled into these packages, with their licenses in the same folders: libxml2,",
         "libxslt and GNU libiconv (LGPL-2.1-or-later) in lxml, HarfBuzz in uharfbuzz,",
-        "PDFium in pypdfium2. Source: https://github.com/lxml/lxml, whose build fetches",
-        "the libraries, and https://ftp.gnu.org/gnu/libiconv/.",
+        "PDFium in pypdfium2, OpenSSL (Apache-2.0) in cryptography, and Rust crates in",
+        f"cryptography, pydantic-core and rpds-py ({CRATES}). ocrmypdf carries the font",
+        "Noto Sans under the SIL Open Font License. Source of the parts of lxml:",
+        *lxml_sources(),
+        "",
+        "This software is based in part on the work of the Independent JPEG Group.",
         "",
     ]
     (out / "NOTICE.md").write_text("\n".join(notice))

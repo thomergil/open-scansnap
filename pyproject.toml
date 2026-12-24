@@ -1,6 +1,6 @@
 [project]
 name = "open-scansnap"
-version = "0.1.9"
+version = "0.1.10"
 description = "Scan from a ScanSnap scanner on your Mac without ScanSnap Home"
 license = "MIT"
 requires-python = ">=3.13,<3.14"

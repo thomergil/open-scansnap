@@ -10,11 +10,12 @@ import shutil
 import sys
 from pathlib import Path
 
+import licenses
 import nativefiles
 from licenses import VENDORED, MissingLicense
 
 # Python packages of the environment that the app leaves out
-NOT_IN_APP = {"pip", "munkres"}
+NOT_IN_APP = {"pip", "munkres"} | licenses.NOT_IN_APP
 # GCC's, whose packages have no license text
 RUNTIMES = ("libgcc", "libgfortran5")
 
@@ -47,21 +48,24 @@ def copy_folder(source: Path, target: Path) -> None:
 
 
 def main(prefix: Path, app: Path) -> None:
-    licenses = app / "Contents" / "Resources" / "Licenses"
+    out = app / "Contents" / "Resources" / "Licenses"
     lines = ["", "## Conda-forge packages (conda/)", ""]
     recipes = []
     for record in carried(prefix, app):
         name = record["name"]
         info = Path(record["extracted_package_dir"]) / "info"
-        target = licenses / "conda" / name
+        target = out / "conda" / name
         vendored = VENDORED / f"{'gcc-runtime' if name in RUNTIMES else name}.txt"
-        if (info / "licenses").is_dir():
-            copy_folder(info / "licenses", target)
-        elif vendored.exists():
-            target.mkdir(parents=True)
+        copy_folder(info / "licenses", target)
+        if vendored.exists():
+            target.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(vendored, target / vendored.name)
-        else:
-            raise MissingLicense(f"no license for Conda package {name}; add {vendored}")
+        if not any(p.is_file() and p.stat().st_size for p in target.rglob("*")):
+            raise MissingLicense(
+                f"no license for Conda package {name} in {info}; if that folder is"
+                " missing, create the environment again and keep Conda's package"
+                f" cache, else add {vendored}"
+            )
         if "GPL" in record["license"]:  # LGPL too: say where the source is
             if not (info / "recipe").is_dir():
                 raise MissingLicense(
@@ -74,13 +78,15 @@ def main(prefix: Path, app: Path) -> None:
         "",
         "This software includes work by the FreeType Project (https://freetype.org).",
         "",
-        "The packages under the GPL and LGPL. Their build recipes in conda/ name the",
-        "source; GCC's is at https://ftp.gnu.org/gnu/gcc/.",
+        "The packages below are under the GPL with an exception or the LGPL, or offer it",
+        "as a choice. The recipe of each, in conda/PACKAGE/recipe/, names its source;",
+        "GCC's is at https://ftp.gnu.org/gnu/gcc/. libgfortran5 includes libquadmath",
+        "(LGPL-2.1-or-later). The links are to the built packages.",
         "",
         *recipes,
         "",
     ]
-    with (licenses / "NOTICE.md").open("a") as notice:
+    with (out / "NOTICE.md").open("a") as notice:
         notice.write("\n".join(lines))
 
 

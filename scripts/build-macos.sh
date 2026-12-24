@@ -82,7 +82,7 @@ PYTHON_LICENSE=$("$VPY" -c 'import sysconfig; print(sysconfig.get_path("stdlib")
 PYTHON_MODULES=$("$VPY" -c 'import sysconfig; print(sysconfig.get_path("stdlib") + "/lib-dynload")')
 "$VPY" packaging/macos/licenses.py "$LICENSES" --other "Sparkle=$SPARKLE/LICENSE" \
   --other "tessdata_fast=$LANGUAGE_DIR/LICENSE" --other "CPython=$PYTHON_LICENSE" \
-  "$@" --python pyinstaller \
+  "$@" --python pyinstaller --python pyinstaller-hooks-contrib \
   sane-prefix/bin/scanimage sane-prefix/lib/libsane.1.dylib \
   sane-prefix/lib/sane/libsane-fujitsu.1.so "$TESSERACT_PREFIX/bin/tesseract" \
   "$PYTHON_MODULES"/_ssl.*.so "$PYTHON_MODULES"/_decimal.*.so "$PYTHON_MODULES"/_lzma.*.so

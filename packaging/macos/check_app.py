@@ -1,5 +1,7 @@
 """Fail if the app carries something it should not: a library twice, one that
-nothing loads, a folder of the build Mac, or more megabytes than expected.
+nothing loads, a folder of the build Mac, a Python package without its license
+or that only builds the app, or more megabytes than expected. Run it with the
+Python that built the app.
 Python code is compressed in the app's program and not searched for folders.
 
     python check_app.py APP [--runs-on VERSION] [--image DMG]
@@ -15,9 +17,11 @@ import platform
 import re
 import sys
 from collections import defaultdict
+from importlib.metadata import packages_distributions
 from pathlib import Path
 
 import nativefiles
+from licenses import BUILD_TOOLS
 from slim_app import OPENED
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -102,6 +106,49 @@ def problems(app: Path, runs_on: tuple[int, int] | None = None) -> list[str]:
     return found
 
 
+def python_modules(app: Path) -> set[str]:
+    """The top-level Python modules and packages in the app."""
+    from PyInstaller.archive.readers import CArchiveReader  # not for the tests
+
+    contents = app / "Contents"
+    program = CArchiveReader(str(next((contents / "MacOS").iterdir())))
+    archives = [name for name in program.toc if name.endswith(".pyz")]
+    modules = {
+        name.split(".")[0]
+        for archive in archives
+        for name in program.open_embedded_archive(archive).toc
+    }
+    files = (
+        path for f in ("Frameworks", "Resources") for path in (contents / f).iterdir()
+    )
+    return modules | {path.name.split(".")[0] for path in files} & set(
+        packages_distributions()
+    )
+
+
+def unlicensed(app: Path, modules: set[str]) -> list[str]:
+    """The modules that must not be in the app, or whose license is missing."""
+    have = {path.name for path in (app / LICENSES / "python").glob("*")}
+    owners = packages_distributions()
+    found = [
+        f"the build tool {name} is in the app"
+        for name in BUILD_TOOLS
+        if name in modules
+    ]
+    ours = {"openscansnap", *sys.stdlib_module_names, *BUILD_TOOLS}
+    for module in sorted(modules - ours):
+        if module.startswith("_sysconfigdata_"):  # Python's, named for the Mac
+            continue
+        packages = {
+            re.sub(r"[-_.]+", "-", name).lower() for name in owners.get(module, [])
+        }
+        if not packages or not packages <= have:
+            found.append(
+                f"no license for {module} ({', '.join(packages) or 'unknown'})"
+            )
+    return found
+
+
 def too_large(app: Path, image: Path | None = None) -> list[str]:
     files = (p for p in app.rglob("*") if p.is_file() and not p.is_symlink())
     sizes = [(app, sum(p.stat().st_size for p in files), LARGEST_APP_MB)]
@@ -127,7 +174,8 @@ def main() -> None:
     parser.add_argument("--image", type=Path)
     args = parser.parse_args()
     app = args.app.resolve()
-    found = problems(app, args.runs_on) + too_large(app, args.image)
+    found = problems(app, args.runs_on) + unlicensed(app, python_modules(app))
+    found += too_large(app, args.image)
     if found:
         sys.exit("\n".join(found))
 

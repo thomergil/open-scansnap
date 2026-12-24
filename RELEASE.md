@@ -216,6 +216,7 @@ mkdir -p "$output"
 app="$candidate"
 cd "$project"
 "$py" packaging/macos/licenses.py "$output/Licenses" --python pyinstaller \
+  --python pyinstaller-hooks-contrib \
   --other "Sparkle=$sparkle/LICENSE" \
   --other "tessdata_fast=$languages/LICENSE" \
   --other "Tesseract=$root/tesseract-source/LICENSE" \
@@ -252,8 +253,9 @@ differently.
 
 `check_app.py` fails if a library is in the app twice or nothing loads it, if a
 native file needs a newer macOS or a file the app lacks, if a file names a
-folder of this Mac or cannot be read by its other users, and if the app or its
-disk image outgrew `LARGEST_APP_MB` or `LARGEST_IMAGE_MB`. Fix the cause; never
+folder of this Mac or cannot be read by its other users, if a Python package has
+no license in the app or only builds it (PyInstaller is under the GPL), and if
+the app or its disk image outgrew `LARGEST_APP_MB` or `LARGEST_IMAGE_MB`. Fix the cause; never
 leave the check out. Raise a limit only for something the app needs.
 
 ## Sign with Developer ID
@@ -419,12 +421,18 @@ a published tag or replace a published DMG.
 ```sh
 git remote get-url origin
 test "$(git rev-parse HEAD)" = "$commit"
+# SANE's source with our changes: the GPL wants it where the app is
+sane_source="dist/sane-backends-$version-source.tar.gz"
+git -C "$project/sane-backends" add -A -N
+git -C "$project/sane-backends" ls-files -z |
+  tar -czf "$sane_source" -C "$project/sane-backends" --null -T -
+tar -tzf "$sane_source" | grep -x backend/fujitsu-vens.c
 git push origin main
 git tag "v$version" "$commit"
 git push origin "refs/tags/v$version"
 gh release create "v$version" -R thomergil/open-scansnap --verify-tag --latest \
   --title "Open ScanSnap $version" --notes-file "dist/OpenScanSnap-$version-release-notes.md" \
-  "dist/$name" "dist/$name.sha256" dist/appcast.xml
+  "dist/$name" "dist/$name.sha256" dist/appcast.xml "$sane_source"
 public="$root/public"
 mkdir "$public"
 url=https://github.com/thomergil/open-scansnap/releases

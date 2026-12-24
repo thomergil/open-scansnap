@@ -9,7 +9,7 @@ ROOT = os.path.abspath(os.path.join(SPECPATH, "..", ".."))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, SPECPATH)
 import languagelist  # noqa: E402
-from licenses import REPLACEABLE_MODULES  # noqa: E402
+from licenses import BUILD_TOOLS, REPLACEABLE_MODULES  # noqa: E402
 from openscansnap import APP_NAME, BUNDLE_ID, __version__, bundle  # noqa: E402
 
 MIN_MACOS = "13.0"  # SMAppService, for opening at login
@@ -51,6 +51,9 @@ datas = [
 
 # Packages that others import only for work the app never does
 UNUSED = [
+    *BUILD_TOOLS,
+    "lxml.isoschematron",  # two of its files have no license
+    "sitecustomize",  # Homebrew's, to find packages in its own folders
     "tkinter",
     "setuptools",  # cffi, to compile extensions
     # editing in the Python prompt and debugger; readline is GPL-3.0
@@ -64,14 +67,21 @@ a = Analysis(
     pathex=[ROOT],
     binaries=binaries,
     datas=datas,
-    # OCRmyPDF loads its built-in plugins by name
-    hiddenimports=["ServiceManagement", "PyObjCTools.AppHelper", *collect_submodules("ocrmypdf")],
+    # OCRmyPDF loads its built-in plugins by name; its hook for PyInstaller
+    # would bring PyInstaller itself, which is under the GPL
+    hiddenimports=[
+        "ServiceManagement",
+        "PyObjCTools.AppHelper",
+        *collect_submodules("ocrmypdf", filter=lambda name: not name.startswith("ocrmypdf._pyinstaller")),
+    ],
     excludes=UNUSED,
     module_collection_mode={module: "py" for module in REPLACEABLE_MODULES},
 )
 # pdfminer's character maps for Chinese, Japanese and Korean text already in
 # a PDF; OCRmyPDF uses it to read the PDFs it is given, which hold only images
-a.datas = [data for data in a.datas if not data[0].startswith("pdfminer/cmap/")]
+a.datas = [
+    data for data in a.datas if not data[0].startswith(("pdfminer/cmap/", "lxml/isoschematron/"))
+]
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name=APP_NAME, console=False, argv_emulation=False,
           icon=os.environ["ICON"])

@@ -1,0 +1,4 @@
+giflib: the MIT license in COPYING, whose copyright lines are in its source files
+
+The GIFLIB distribution is Copyright (c) 1997 Eric S. Raymond
+(C) Copyright 1989 Gershon Elber
