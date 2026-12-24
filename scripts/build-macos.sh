@@ -79,7 +79,7 @@ LICENSES=$PWD/$B/Licenses
 # folder names ignore case) and PyInstaller's bootloader, and carries both
 PYTHON_LICENSE=$("$VPY" -c 'import sysconfig; print(sysconfig.get_path("stdlib") + "/LICENSE.txt")')
 # the modules of Python that load Homebrew libraries and that the app uses
-PYTHON_MODULES=$("$VPY" -c 'import sysconfig; print(sysconfig.get_path("platstdlib") + "/lib-dynload")')
+PYTHON_MODULES=$("$VPY" -c 'import sysconfig; print(sysconfig.get_path("stdlib") + "/lib-dynload")')
 "$VPY" packaging/macos/licenses.py "$LICENSES" --other "Sparkle=$SPARKLE/LICENSE" \
   --other "tessdata_fast=$LANGUAGE_DIR/LICENSE" --other "CPython=$PYTHON_LICENSE" \
   "$@" --python pyinstaller \
