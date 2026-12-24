@@ -137,15 +137,17 @@ class Device:
         self.name = name  # as opened
         self._library, self._lib, self._handle = library, library._lib, handle
         self._options = {}  # option name: (number, type, size in bytes)
-        self._settable = set()
+        self._active, self._settable = set(), set()
         number = 1  # option 0 is the option count
         while descriptor := self._lib.sane_get_option_descriptor(handle, number):
             option = descriptor.contents
             if option.name and option.type in (TYPE_BOOL, TYPE_INT, TYPE_STRING):
                 key = option.name.decode()
                 self._options[key] = (number, option.type, option.size)
-                if option.cap & CAP_SOFT_SELECT and not option.cap & CAP_INACTIVE:
-                    self._settable.add(key)
+                if not option.cap & CAP_INACTIVE:
+                    self._active.add(key)
+                    if option.cap & CAP_SOFT_SELECT:
+                        self._settable.add(key)
             number += 1
 
     def read(self, names: tuple[str, ...]) -> dict[str, int]:
@@ -172,9 +174,10 @@ class Device:
         return name in self._settable
 
     def has(self, name: str) -> bool:
-        """Whether the scanner has this option (some come with the backend
-        version or the connection: Wi-Fi setup only over USB)."""
-        return name in self._options
+        """Whether the scanner has this option: not every backend knows it, and
+        a backend lists options inactive that this model or connection lacks
+        (Wi-Fi setup: only an iX500 on USB)."""
+        return name in self._active
 
     def read_text(self, name: str) -> str:
         """The current value of a text option. Bytes that are not UTF-8 (a

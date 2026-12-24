@@ -648,11 +648,15 @@ class LanguagesTest(unittest.TestCase):
         self.assertEqual(pages.missing_languages(["eng"]), [])
         self.assertEqual(pages.missing_languages(["eng", "zzz"]), ["zzz"])
 
-    def test_no_tesseract_means_everything_is_missing(self):
-        with mock.patch.object(pages, "TESSERACT", "no-such-tesseract"):
-            self.assertEqual(
-                pages.missing_languages(["eng"]), ["eng", pages.ORIENTATION_DATA]
-            )
+    def test_no_tesseract_is_told_apart_from_a_missing_language(self):
+        for name in ("no-such-tesseract", "/usr/bin/false"):
+            with (
+                self.subTest(name),
+                mock.patch.object(pages, "TESSERACT", name),
+                self.assertLogs("openscansnap.pages", "ERROR"),
+                self.assertRaises(sane.MissingTesseract),
+            ):
+                pages.missing_languages(["eng"])
 
 
 class ColorfulnessTest(unittest.TestCase):

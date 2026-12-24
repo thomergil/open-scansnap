@@ -88,7 +88,9 @@ def menu_path(item: NSMenuItem) -> str:
 
 
 def answer(alert) -> int:
-    """Run the alert modally and log its message and the chosen button."""
+    """Run the alert modally and log its message and the chosen button. The app
+    can quit meanwhile: by default an open alert refuses to when the user logs out."""
+    alert.window().setPreventsApplicationTerminationWhenModal_(False)
     response = alert.runModal()
     buttons = alert.buttons()
     index = response - NSAlertFirstButtonReturn

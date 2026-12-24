@@ -272,6 +272,14 @@ class ConfigTest(unittest.TestCase):
         self.assertTrue(self.path.is_symlink())
         self.assertNotIn("version", target.read_text())
 
+    def test_saving_through_a_link_keeps_the_link(self):
+        target = self.path.with_name("managed.toml")
+        target.write_text("debug = false\n")
+        self.path.symlink_to(target)
+        config.save("debug", True, self.path)
+        self.assertTrue(self.path.is_symlink())
+        self.assertIn("debug = true", target.read_text())
+
     def test_an_upgrade_that_cannot_be_saved_is_read_all_the_same(self):
         self.path.write_text("[scan]\nremove_show_through = false\n")
         with (

@@ -12,6 +12,8 @@ from pathlib import Path
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
+from openscansnap import __version__
+
 ROOT = Path(__file__).resolve().parent.parent
 CONDA_LOCK = ROOT / "packaging/macos/ventura/conda-osx-arm64.lock"
 # The end of a package's address there: /NAME-VERSION-BUILD.conda#SHA256
@@ -28,6 +30,10 @@ def toml(name: str) -> dict:
     return tomllib.loads((ROOT / name).read_text())
 
 
+# The oldest macOS of the released app, in the script that makes it
+OLDEST = re.compile(r"^export MACOSX_DEPLOYMENT_TARGET=(\d+)\.0\b", re.MULTILINE)
+
+
 class PinsTest(unittest.TestCase):
     def setUp(self):
         self.packages = toml("uv.lock")["package"]
@@ -42,6 +48,16 @@ class PinsTest(unittest.TestCase):
             if version != self.pinned.get(name)
         ]
         self.assertEqual(wrong, [], fix)
+
+    def test_one_version_of_the_app(self):
+        """pyproject.toml needs it for uv, and the app cannot read it there."""
+        self.assertEqual(toml("pyproject.toml")["project"]["version"], __version__)
+        self.assertEqual(self.pinned["open-scansnap"], __version__)
+
+    def test_the_oldest_macos(self):
+        script = (ROOT / "scripts/release-macos.sh").read_text()
+        readme = (ROOT / "README.md").read_text()
+        self.assertIn(f"macOS {OLDEST.search(script)[1]} or later", readme)
 
     def test_one_version_each(self):
         names = Counter(package["name"] for package in self.packages)
@@ -76,9 +92,10 @@ class PinsTest(unittest.TestCase):
         self.assert_pinned(found, "run: uv sync")
 
     def test_no_other_list(self):
-        """No other file lists packages with their versions or hashes."""
+        """No other file lists packages with their versions or hashes. Also run
+        on an exported commit, which is no Git repository."""
         found = subprocess.run(
-            ["git", "grep", "--untracked", "-lE", "-e", PINNED],
+            ["git", "grep", "--no-index", "--exclude-standard", "-lE", "-e", PINNED],
             cwd=ROOT,
             capture_output=True,
             text=True,

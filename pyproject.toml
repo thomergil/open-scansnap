@@ -27,7 +27,7 @@ open-scansnap-app = "openscansnap.menubar:main"
 [dependency-groups]
 # Installed with the app's dependencies to build it
 build = ["macholib", "packaging", "pyinstaller"]
-dev = [{ include-group = "build" }, "pytest", "pytest-xdist"]
+dev = [{ include-group = "build" }, "pytest", "pytest-xdist", "ruff"]
 # Makes the disk image, in an environment of its own
 dmg = ["dmgbuild"]
 

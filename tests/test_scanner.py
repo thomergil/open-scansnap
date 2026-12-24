@@ -31,6 +31,12 @@ class ScannerTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    def answers(self, scanner):
+        """What answers at any address asked; None: nothing."""
+        patcher = mock.patch.object(discovery, "ask", return_value=scanner)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_set_up_takes_the_scanner_paired_with_this_mac(self):
         self.search_finds(
             found("10.0.0.2", "aa:aa:aa:aa:aa:aa", THEIRS),
@@ -43,11 +49,67 @@ class ScannerTest(unittest.TestCase):
         self.assertEqual(configured.hostid, OURS)
         self.assertEqual(sane.configured(), configured)
 
-    def test_set_up_takes_the_first_when_none_names_this_mac(self):
-        self.search_finds(
-            found("10.0.0.2", "aa:aa:aa:aa:aa:aa"), found("10.0.0.3", "bb")
+    def test_the_only_scanner_is_used_whomever_it_names(self):
+        for hostid in (None, THEIRS):
+            with self.subTest(hostid=hostid):
+                self.search_finds(found("10.0.0.2", "aa:aa:aa:aa:aa:aa", hostid))
+                self.assertEqual(
+                    scanner.set_up(),
+                    sane.Scanner("10.0.0.2", OURS, None, "aa:aa:aa:aa:aa:aa"),
+                )
+
+    def test_of_several_scanners_none_is_adopted_unless_it_names_this_mac(self):
+        for hostid in (None, THEIRS):
+            with self.subTest(hostid=hostid):
+                self.search_finds(
+                    found("10.0.0.2", "aa:aa:aa:aa:aa:aa", hostid),
+                    found("10.0.0.3", "bb:bb:bb:bb:bb:bb", hostid),
+                )
+                with self.assertRaisesRegex(sane.NotConfirmed, "10.0.0.2") as told:
+                    scanner.set_up()
+                self.assertEqual(
+                    [each.host for each in told.exception.found],
+                    ["10.0.0.2", "10.0.0.3"],
+                )
+                self.assertIsNone(sane.configured())
+
+    def test_the_scanner_the_user_chose_is_used(self):
+        chosen = found("10.0.0.2", "aa:aa:aa:aa:aa:aa")
+        self.assertEqual(scanner.use(chosen), sane.configured())
+        self.assertEqual(
+            sane.configured(), sane.Scanner(chosen.host, OURS, None, chosen.mac)
         )
-        self.assertEqual(scanner.set_up().host, "10.0.0.2")
+        scanner.set_password("secret")
+        scanner.use(found("10.0.0.9", chosen.mac))  # the same one, moved
+        self.assertEqual(sane.configured().password, "secret")
+        scanner.use(found("10.0.0.3", "bb:bb:bb:bb:bb:bb"))
+        self.assertIsNone(sane.configured().password)  # not sent to another
+
+    def test_choosing_the_scanner_in_use_keeps_how_it_is_set_up(self):
+        chosen = found("10.0.0.2", "aa:aa:aa:aa:aa:aa")
+        for mac in (chosen.mac, None):  # None: not known until now
+            with self.subTest(mac=mac):
+                sane.write_config(sane.Scanner(chosen.host, THEIRS, "secret", mac))
+                scanner.use(chosen)
+                self.assertEqual(
+                    sane.configured(),
+                    sane.Scanner(chosen.host, THEIRS, "secret", chosen.mac),
+                )
+
+    def test_a_damaged_configuration_is_replaced_by_the_scanner_chosen(self):
+        sane.CONFIG_DIR.mkdir(parents=True)
+        (sane.CONFIG_DIR / "fujitsu.conf").write_text("wifi 10.0.0.2\n")
+        chosen = found("10.0.0.2", "aa:aa:aa:aa:aa:aa")
+        self.assertEqual(scanner.use(chosen), sane.configured())
+
+    def test_set_up_by_address_notes_the_scanners_hardware_address(self):
+        self.answers(found("10.0.0.2", "aa:aa:aa:aa:aa:aa"))
+        chosen = scanner.set_up("10.0.0.2")  # it need not name this Mac
+        self.assertEqual(chosen.mac, "aa:aa:aa:aa:aa:aa")
+        self.answers(None)
+        with self.assertRaisesRegex(sane.NotFound, "10.0.0.3"):
+            scanner.set_up("10.0.0.3")
+        self.assertEqual(sane.configured(), chosen)
 
     def test_nothing_found_says_what_to_check(self):
         self.search_finds()
@@ -101,36 +163,62 @@ class ScannerTest(unittest.TestCase):
             self.assertIsNone(scanner.follow(sane.Scanner("10.0.0.2", OURS)))
         find.assert_not_called()
 
-    def test_hardware_address_is_learned_where_the_scanner_answers(self):
+    def test_hardware_address_is_learned_from_the_scanner_that_names_this_mac(self):
         sane.write_config(sane.Scanner("10.0.0.2", OURS, "pass"))
-        self.search_finds(
-            found("10.0.0.5", "bb"), found("10.0.0.2", "aa:aa:aa:aa:aa:aa")
-        )
+        self.answers(found("10.0.0.2", "aa:aa:aa:aa:aa:aa", OURS))
         learned = scanner.learn_mac(sane.configured())
         expected = sane.Scanner("10.0.0.2", OURS, "pass", "aa:aa:aa:aa:aa:aa")
         self.assertEqual((learned, sane.configured()), (expected, expected))
 
-    def test_hardware_address_not_learned_is_no_error(self):
-        sane.write_config(sane.Scanner("10.0.0.2", OURS))
-        with mock.patch.object(discovery, "find", side_effect=OSError("no route")):
-            self.assertIsNone(scanner.learn_mac(sane.configured()).mac)
-        self.assertIsNone(sane.configured().mac)
-
-    def test_hardware_address_that_cannot_be_saved_leaves_the_scanner(self):
+    def test_hardware_address_of_another_device_is_not_learned(self):
+        """Any device can have the scanner's IP address on another network."""
         configured = sane.Scanner("10.0.0.2", OURS, "pass")
         sane.write_config(configured)
-        self.search_finds(found("10.0.0.2", "aa:aa:aa:aa:aa:aa"))
-        with mock.patch.object(sane, "write_config", side_effect=OSError("read-only")):
-            self.assertEqual(scanner.learn_mac(configured), configured)
+        for hostid in (None, THEIRS):
+            self.answers(found("10.0.0.2", "aa:aa:aa:aa:aa:aa", hostid))
+            with self.subTest(hostid=hostid), self.assertRaises(sane.NotConfirmed):
+                scanner.learn_mac(configured)
         self.assertEqual(sane.configured(), configured)
 
+    def test_nothing_is_learned_when_nothing_answers(self):
+        configured = sane.Scanner("10.0.0.2", OURS)
+        sane.write_config(configured)
+        self.answers(None)
+        self.assertIsNone(scanner.learn_mac(configured))
+        with mock.patch.object(discovery, "ask", side_effect=OSError("no route")):
+            self.assertIsNone(scanner.learn_mac(configured))
+
+    def test_hardware_address_that_cannot_be_saved_is_checked_each_time(self):
+        """0.1.10 used a scanner whose configuration cannot be written."""
+        configured = sane.Scanner("10.0.0.2", OURS, "pass")
+        sane.write_config(configured)
+        with mock.patch.object(sane, "write_config", side_effect=OSError("read-only")):
+            self.answers(found("10.0.0.2", "aa:aa:aa:aa:aa:aa", OURS))
+            learned = scanner.learn_mac(configured)
+            self.assertEqual(learned.mac, "aa:aa:aa:aa:aa:aa")
+            self.answers(found("10.0.0.2", "bb:bb:bb:bb:bb:bb", THEIRS))
+            with self.assertRaises(sane.NotConfirmed):
+                scanner.learn_mac(sane.configured())
+
+    def test_choosing_a_scanner_that_names_this_mac_repairs_its_hostid(self):
+        """Allowed over USB after a move to a new Mac."""
+        chosen = found("10.0.0.2", "aa:aa:aa:aa:aa:aa", OURS)
+        for mac in (chosen.mac, None):
+            with self.subTest(mac=mac):
+                sane.write_config(sane.Scanner(chosen.host, THEIRS, "secret", mac))
+                scanner.use(chosen)
+                self.assertEqual(
+                    sane.configured(),
+                    sane.Scanner(chosen.host, OURS, "secret", chosen.mac),
+                )
+
     def test_hardware_address_is_not_written_onto_a_changed_configuration(self):
-        # the configuration moved to another host while the search ran
+        # the configuration moved to another host while the scanner was asked
         old = sane.Scanner("10.0.0.2", OURS, "pass")
-        new = sane.Scanner("10.0.0.7", OURS, "pass")
+        new = sane.Scanner("10.0.0.7", OURS, "pass", "bb:bb:bb:bb:bb:bb")
         sane.write_config(new)
-        self.search_finds(found("10.0.0.2", "aa:aa:aa:aa:aa:aa"))
-        self.assertEqual(scanner.learn_mac(old), new)
+        self.answers(found("10.0.0.2", "aa:aa:aa:aa:aa:aa", OURS))
+        self.assertIsNone(scanner.learn_mac(old))
         self.assertEqual(sane.configured(), new)
 
     def test_automatic_set_up_keeps_a_configuration_written_meanwhile(self):

@@ -77,25 +77,21 @@ brew install autoconf automake autoconf-archive libtool pkgconf libusb \
     jpeg-turbo tesseract poppler python@3.13
 ```
 
-Build SANE into `sane-prefix/`. Building Wi-Fi support requires a checkout
-that already has the unpublished `sane-backends/` branch `vens`. `.gitignore`
-excludes that directory, so a fresh clone omits it.
+Our changes to SANE for Wi-Fi are GPL and not in this repository, which is MIT. Each
+release has them. Open the disk image of the
+[latest release](https://github.com/thomergil/open-scansnap/releases/latest),
+then get SANE's source with the changes into `sane-backends/`, which Git ignores,
+and build it into `sane-prefix/`:
 
 ```sh
-cd sane-backends
-autoreconf -fi
-./configure --prefix="$PWD/../sane-prefix" BACKENDS=fujitsu \
-    --disable-locking --without-snmp --without-avahi --disable-nls \
-    --without-usb-record-replay \
-    CPPFLAGS="-I$(brew --prefix jpeg-turbo)/include" \
-    LDFLAGS="-L$(brew --prefix jpeg-turbo)/lib"
-make && make install
-cd ..
+python3 packaging/macos/sane_source.py restore "/Volumes/Open ScanSnap/Open ScanSnap.app/Contents/Resources/Licenses/sane-backends/sane-backends-wifi.patch"
+packaging/macos/build-sane.sh sane-backends sane-prefix
 ```
 
-Look for `checking for jpeg_start_decompress in -ljpeg... yes` in configure
-output. The backend lists the Wi-Fi scanner only with libjpeg-turbo or
-libjpeg 8 or later.
+The first command accepts only the changes that this version of the repository
+was made with (`PATCH_SHA256` in `sane_source.py`). If it refuses them, check out
+the tag of the release. The second fails if SANE did not find libjpeg, which
+Wi-Fi needs, or libusb, which USB needs.
 
 Without `sane-prefix/`, the checkout uses Homebrew's SANE (`brew install
 sane-backends`). Stock SANE supports USB only. It reads a separate
@@ -113,10 +109,11 @@ packages without versions (`--raw` keeps uv from adding them). uv installs
 wheels only, and some need macOS 15 or later.
 
 - `uv add --raw NAME`: add a dependency of the app.
-- `uv add --raw --dev NAME`: add a test tool.
+- `uv add --raw --dev NAME`: add a test tool. Ruff is one: `uv run ruff check .`
+  and `uv run ruff format .`
 - `uv add --raw --group build NAME`: add a tool that builds the app.
 - `uv lock --upgrade-package NAME`: upgrade a package. The next release build
-  stops if its [license notices](../RELEASE.md#package-and-check-the-app) must
+  stops if its [license notices](../RELEASE.md#2-build) must
   be written again.
 
 The macOS 13 build takes Python and some packages from Conda-forge, pinned in
@@ -146,8 +143,11 @@ password…**. The default is the serial’s last four characters.
 uv run open-scansnap setup
 ```
 
-For values search cannot find, use `--host` for IP, `--hostid` for decimal
-or `0x`-prefixed hexadecimal, and `--password` for an interactive prompt.
+`setup` uses the only scanner on the network, or of several the one that is set
+up with this Mac. For another, or one the search does not find, give its IP
+address with `--host`. `--hostid` takes a
+decimal or `0x`-prefixed hexadecimal number, and `--password` asks for the
+password.
 Only your account can read `~/.config/open-scansnap/sane.d/`.
 
 The protocol sends the password in reversible encoding and the HostID in
@@ -168,10 +168,12 @@ uv run open-scansnap -v scan
 
 ## The app
 
-`scripts/build-macos.sh` builds the app and `dist/OpenScanSnap-<version>.dmg`.
-It signs with the login Keychain’s Developer ID if available, or ad-hoc.
-For a release supporting macOS 13, follow [the release instructions](../RELEASE.md)
-for the pinned Ventura build, signing, notarization and publication.
+`scripts/build-macos.sh` builds the app to try it on this Mac:
+`dist/OpenScanSnap-development.dmg`. It needs this Mac’s macOS or later, as
+Homebrew’s libraries do. It signs with the login Keychain’s Developer ID if
+available, or ad-hoc, and never publishes. [RELEASE.md](../RELEASE.md) makes the
+app for macOS 13 or later that is published. Both use
+`packaging/macos/package.sh`.
 
 Press the scanner’s Scan button or use **Scan** in the menu. PDF creation
 runs in the background while the next sheets scan.
@@ -182,8 +184,9 @@ selected sides. **Update PDF** reuses saved pages and previews for the
 selected modes, rebuilds damaged previews from the raw scan, and replaces
 the PDF in place. The app keeps the
 latest scan losslessly in `~/Library/Application Support/open-scansnap/review`
-until it keeps the next scan. If you delete its PDF, the app removes the scan
-on the next scan or app launch (`openscansnap/review.py`).
+until it keeps the next scan. If you delete, move or rename its PDF, the app
+removes the scan within about a minute while it is idle, or on the next scan or
+app launch (`openscansnap/review.py`).
 
 ## USB and Wi-Fi
 

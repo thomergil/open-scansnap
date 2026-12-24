@@ -1,5 +1,5 @@
 """Collect the licenses of what the macOS app bundles, and SANE's source
-changes, into one folder; run by scripts/build-macos.sh and RELEASE.md.
+changes, into one folder; run by package.sh.
 
     python packaging/macos/licenses.py OUT_DIR --requirements FILE
         [--other NAME=LICENSE_FILE]... BINARY...
@@ -16,20 +16,23 @@ check_app.py also stops it if the app has a Python package whose license was not
 copied.
 """
 
+import ctypes
 import json
 import re
 import shutil
 import subprocess
+import sys
 from importlib.metadata import Distribution, PackageNotFoundError, distribution
 from pathlib import Path
 
+import sane_source
 from packaging.requirements import Requirement
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from openscansnap import HOMEPAGE
+
 VENDORED = Path(__file__).with_name("licenses")
-SANE = ROOT / "sane-backends"
-SANE_UPSTREAM = "https://gitlab.com/sane-project/backends"
-SANE_BASE = "dd28be84d55fa8551f661cbe57d11fb44e4050eb"  # the commit we changed
 # In the app: this script's folder, and the file that source_notices.py adds
 LICENSES = Path("Contents/Resources/Licenses")
 SOURCE_NOTICES = "python-source-notices.txt"
@@ -56,6 +59,14 @@ def is_license(path) -> bool:
 # PyInstaller's archive), so a user can replace them as the LGPL requires.
 # fpdf is fpdf2's module; arc has code adapted from Blink
 REPLACEABLE_MODULES = ("img2pdf", "fpdf", "fontTools.svgLib.path.arc")
+
+
+def only_gpl(license: str) -> bool:
+    """Whether the GPL, without an exception, is the only choice a license gives."""
+    return all(
+        re.search(r"(?<!L)GPL", choice) and "exception" not in choice.lower()
+        for choice in re.split(r"\bOR\b", license)
+    )
 
 
 MPL_SOURCES = {"ocrmypdf": "ocrmypdf/OCRmyPDF", "pikepdf": "pikepdf/pikepdf"}
@@ -188,6 +199,9 @@ def copy_python_licenses(out: Path, requirements: Path) -> list[tuple[str, str]]
             ),
             (meta.get("License") or "").splitlines()[0] if meta.get("License") else "",
         )
+        # check_app.py looks for the modules of PyInstaller, the one GPL tool
+        if only_gpl(kind) and name != "pyinstaller":
+            raise SystemExit(f"{name} is under the GPL ({kind}); leave it out")
         files = package_files(name, dist)
         if not files:
             raise MissingLicense(
@@ -218,45 +232,15 @@ def lxml_sources() -> list[str]:
         "libxml2": etree.LIBXML_COMPILED_VERSION,
         "libxslt": etree.LIBXSLT_COMPILED_VERSION,
     }
+    iconv = ctypes.c_int.in_dll(ctypes.CDLL(etree.__file__), "_libiconv_version").value
     return [
         f"https://github.com/lxml/lxml/tree/lxml-{distribution('lxml').version}",
-        "https://ftp.gnu.org/gnu/libiconv/libiconv-1.18.tar.gz",  # no version in lxml
+        f"https://ftp.gnu.org/gnu/libiconv/libiconv-{iconv >> 8}.{iconv & 0xFF}.tar.gz",
         *(
             f"{gnome}/{name}/{major}.{minor}/{name}-{major}.{minor}.{patch}.tar.xz"
             for name, (major, minor, patch) in parts.items()
         ),
     ]
-
-
-def sane_source(out: Path) -> str:
-    """SANE's changes as a patch against the upstream commit they are based
-    on; return that commit."""
-    tracked = subprocess.run(
-        ["git", "-C", str(SANE), "diff", SANE_BASE],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    added = subprocess.run(
-        ["git", "-C", str(SANE), "ls-files", "-z", "--others", "--exclude-standard"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split("\0")[:-1]
-    new = "".join(
-        # exits 1 because the files differ, as they always do here
-        subprocess.run(
-            ["git", "-C", str(SANE), "diff", "--no-index", "/dev/null", name],
-            check=False,
-            capture_output=True,
-            text=True,
-        ).stdout
-        for name in added
-    )
-    (out / "sane-backends-wifi.patch").write_text(tracked + new)
-    shutil.copy(SANE / "LICENSE", out / "LICENSE")
-    shutil.copy(SANE / "COPYING", out / "COPYING")
-    return SANE_BASE
 
 
 def main(
@@ -279,7 +263,9 @@ def main(
         shutil.copy(license_file, out / name / license_file.name)
     sane = out / "sane-backends"
     sane.mkdir()
-    base = sane_source(sane)
+    (sane / sane_source.PATCH_NAME).write_bytes(sane_source.patch(sane_source.SANE))
+    for name in ("LICENSE", "COPYING"):
+        shutil.copy(sane_source.SANE / name, sane / name)
     # CPython's own license leaves out the code of others in it
     shutil.copytree(VENDORED / "CPython", out / "CPython", dirs_exist_ok=True)
     notice = [
@@ -294,10 +280,11 @@ def main(
         "libsane and the fujitsu backend: GNU GPL version 2 or later, with the SANE",
         "exception for programs that use the SANE libraries (sane-backends/LICENSE).",
         "scanimage, a separate program that the app starts: GNU GPL version 2 or later.",
-        f"Built from {SANE_UPSTREAM} at commit {base}, which Open ScanSnap",
-        "changed in November and December 2026 to support ScanSnap over Wi-Fi; the changes",
-        "are in sane-backends/sane-backends-wifi.patch. Each release at",
-        "https://github.com/thomergil/open-scansnap/releases has the complete source.",
+        f"Built from {sane_source.UPSTREAM} at commit",
+        f"{sane_source.BASE}, which Open ScanSnap changed",
+        f"{sane_source.CHANGED} to support ScanSnap over Wi-Fi; the changes",
+        f"are in sane-backends/{sane_source.PATCH_NAME}. Each release at",
+        f"{HOMEPAGE}/releases has the complete source.",
         "",
         *(
             (

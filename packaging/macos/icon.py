@@ -1,4 +1,4 @@
-"""Write the app icon as .icns: python icon.py OUT.icns (run by build-macos.sh).
+"""Write the app icon as .icns: python icon.py OUT.icns (run by package.sh).
 
 The drawing is openscansnap.appicon's, which the running app also uses.
 """

@@ -106,13 +106,9 @@ def paint_key(crop: sheet.Crop | None, other: sheet.Crop | None) -> str:
 
 
 def partner(number: int, sides: int) -> int | None:
-    """Return the number of the other side of the same sheet.
-
-    Sides come in front/back pairs. Returns None for an unpaired last side."""
-    first = (number - 1) // job.SIDES_PER_SHEET * job.SIDES_PER_SHEET + 1
-    if first + 1 > sides:
-        return None
-    return first + 1 if number == first else first
+    """Return the number of the other side of the same sheet, or None for an
+    unpaired last side."""
+    return next((n for n in job.sheet_of(number, sides) if n != number), None)
 
 
 def other_crops(crops: list["sheet.Crop | None"]) -> list["sheet.Crop | None"]:
@@ -189,6 +185,8 @@ class Store:
         self.root = root
         self._lock = threading.Lock()
         self._held: set[str] = set()
+        self._new: set[str] = set()  # folders that keep is still writing
+        self._unreadable: set[str] = set()  # folders the log names already
         # Single thread named "page" in the log, like "scanner" and "pdf".
         # thread_name_prefix would add "_0".
         self._pages = ThreadPoolExecutor(
@@ -204,7 +202,8 @@ class Store:
         return newest(scans)
 
     def scans(self) -> list[Scan]:
-        """Every scan in the store; a folder that cannot be read is skipped."""
+        """Every scan in the store; a folder that cannot be read is skipped,
+        and logged once: the app looks every minute."""
         found: list[Scan] = []
         for folder in self._folders():
             if folder.name.startswith(NEW_PREFIX):
@@ -212,7 +211,9 @@ class Store:
             try:
                 found.append(read(folder))
             except Exception as e:  # noqa: BLE001 - a damaged record is skipped, not fatal
-                log.warning("cannot read the review of %s: %s", folder.name, e)
+                if folder.name not in self._unreadable:
+                    self._unreadable.add(folder.name)
+                    log.warning("cannot read the review of %s: %s", folder.name, e)
         return found
 
     def hold(self, scan: Scan) -> Scan | None:
@@ -222,7 +223,8 @@ class Store:
         with self._lock:
             try:
                 held = read(scan.folder)
-            except Exception:  # noqa: BLE001 - gone, or no longer readable
+            except Exception as e:  # noqa: BLE001 - gone, or no longer readable
+                log.warning("cannot open %s for review: %s", scan.name, e)
                 return None
             self._held.add(scan.name)
             return held
@@ -241,7 +243,9 @@ class Store:
         free = shutil.disk_usage(self.root).free
         if free < len(batch.sides) * SIDE_BYTES:
             raise OSError(errno.ENOSPC, "not enough free disk space to keep the scan")
-        new = Path(tempfile.mkdtemp(prefix=NEW_PREFIX, dir=self.root))
+        with self._lock:
+            new = Path(tempfile.mkdtemp(prefix=NEW_PREFIX, dir=self.root))
+            self._new.add(new.name)
         folder = None
         try:
             for part in (SIDES, PAGES, THUMBS, PAINT):
@@ -279,6 +283,9 @@ class Store:
                 with contextlib.suppress(OSError):
                     folder.rmdir()  # still empty: the rename did not happen
             raise
+        finally:
+            with self._lock:
+                self._new.discard(new.name)
         self.prune()
         # kept's page paths point under the renamed temporary folder, so
         # read the scan back from its final folder.
@@ -301,7 +308,8 @@ class Store:
             for folder in self._folders():
                 try:
                     if folder.name.startswith(NEW_PREFIX):
-                        doomed.append(folder)
+                        if folder.name not in self._new:
+                            doomed.append(folder)
                     elif folder.name not in keep and any(
                         scan.folder == folder for scan in scans
                     ):  # out of the store at once, under a name of its own
@@ -487,11 +495,8 @@ class Store:
     def _measure_legacy(
         self, scan: Scan, number: int, recipe: job.Recipe
     ) -> job.Recipe:
-        first = number - (number - 1) % job.SIDES_PER_SHEET
-        paths = [
-            scan.side_image(n)
-            for n in range(first, min(first + job.SIDES_PER_SHEET, len(scan.sides) + 1))
-        ]
+        numbers = job.sheet_of(number, len(scan.sides))
+        paths = [scan.side_image(n) for n in numbers]
         installed = (
             set(pages.installed_languages())
             if scan.options.automatic_language
@@ -503,9 +508,9 @@ class Store:
             else sane.MODELS["ScanSnap iX500"]
         )
         measured = job.measure_sheet(
-            paths, first, job.resolution(paths[0]), scan.options, installed, model
+            paths, numbers[0], job.resolution(paths[0]), scan.options, installed, model
         )
-        result = measured[number - first].recipe
+        result = measured[numbers.index(number)].recipe
         return replace(
             result, options=replace(recipe.options, language=result.options.language)
         )
@@ -519,10 +524,9 @@ class Store:
         other = partner(number, len(scan.sides))
         if other is None or not job.removes_show_through(recipe.options, True):
             return job.SheetSide(cropped)
-        paint = self._paint(scan, number, recipe.crop, other, cropped, dpi)
-        if paint is None:
-            return job.SheetSide(cropped, cropped)
-        return job.SheetSide(cropped, paint.apply(cropped))
+        return job.cleaned_side(
+            cropped, self._paint(scan, number, recipe.crop, other, cropped, dpi)
+        )
 
     def _paint(
         self,

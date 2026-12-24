@@ -3,6 +3,7 @@ what the app does not need, and check_app.py finds what should not be there."""
 
 import dataclasses
 import platform
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -46,6 +47,7 @@ class AppFilesTest(unittest.TestCase):
         # the program was linked to the other name, as PyInstaller leaves it
         self.compile_library("name.1", "int f(void) { return 7; }", "name")
         (self.libraries / "libname.dylib").symlink_to("libname.1.dylib")
+        self.runs_on("99.0")
         self.compile_library("unused", f'const char *p = "{BUILD_FOLDER}/etc";')
         compile_c(
             f'const char *p = "{BUILD_FOLDER}/etc"; int f(void);'
@@ -70,14 +72,18 @@ class AppFilesTest(unittest.TestCase):
         )
         return path
 
+    def runs_on(self, version):
+        info = self.app / "Contents/Info.plist"
+        info.write_bytes(plistlib.dumps({"LSMinimumSystemVersion": version}))
+
     def slim(self):
         slim_app.main(self.app, [BUILD_FOLDER])
 
-    def problems(self, **options):
-        return check_app.problems(self.app, **options)
+    def problems(self):
+        return check_app.problems(self.app)
 
-    def assertFinds(self, text, **options):
-        found = self.problems(**options)
+    def assertFinds(self, text):
+        found = self.problems()
         self.assertTrue(any(text in problem for problem in found), found)
 
     def test_the_slim_app_runs_and_has_no_problems(self):
@@ -260,14 +266,59 @@ class AppFilesTest(unittest.TestCase):
 
     def test_the_check_finds_a_newer_macos(self):
         self.slim()
-        self.assertFinds("needs macOS", runs_on=(10, 9))
-        self.assertEqual(self.problems(runs_on=(99, 0)), [])
+        self.assertEqual(self.problems(), [])
+        self.runs_on("10.9")
+        self.assertFinds("needs macOS")
         unknown = [
             dataclasses.replace(native, macos=(0, 0))
             for native in nativefiles.find(self.app)
         ]
         with mock.patch.object(nativefiles, "find", return_value=unknown):
-            self.assertFinds("does not say which macOS", runs_on=(13, 0))
+            self.assertFinds("does not say which macOS")
+
+    def test_readline_is_under_the_gpl(self):
+        for name in ("lib/libreadline.8.dylib", "readline.cpython-313-darwin.so"):
+            path = self.libraries / name
+            path.parent.mkdir(exist_ok=True)
+            compile_c("int r;", path, "-dynamiclib")
+            self.assertFinds(f"{name} is under the GPL")
+
+    def test_the_backend_needs_both_libraries(self):
+        """SANE configured without one of them builds, and finds no scanner."""
+        self.assertEqual(
+            check_app.missing_scanner_libraries(self.app), ["no libsane-fujitsu.1.so"]
+        )
+        backend = self.libraries / "sane/libsane-fujitsu.1.so"
+        jpeg = self.compile_library("jpeg.8", "int j;")
+        usb = self.compile_library("usb-1.0.0", "int u;")
+        for linked, missing in (
+            ([jpeg, usb], []),
+            ([jpeg], ["libsane-fujitsu.1.so does not load libusb"]),
+            ([usb], ["libsane-fujitsu.1.so does not load libjpeg"]),
+        ):
+            compile_c("int b;", backend, "-dynamiclib", *map(str, linked))
+            with self.subTest(missing):
+                self.assertEqual(check_app.missing_scanner_libraries(self.app), missing)
+
+    def test_a_user_can_replace_the_lgpl_modules(self):
+        resources = self.app / "Contents/Resources"
+        for file in ("img2pdf.py", "fpdf/__init__.py", "fontTools/svgLib/path/arc.py"):
+            (resources / file).parent.mkdir(parents=True, exist_ok=True)
+            (resources / file).touch()
+        archived = {"fontTools", "fontTools.svgLib.path", "fpdf2x", "json"}
+        with mock.patch.object(source_notices, "modules", lambda _: archived):
+            self.assertEqual(check_app.not_replaceable(self.app), [])
+            archived.add("fpdf.output")
+            self.assertEqual(
+                check_app.not_replaceable(self.app),
+                ["fpdf is in the archive, where no user can replace it"],
+            )
+            archived.remove("fpdf.output")
+            (resources / "img2pdf.py").unlink()
+            self.assertEqual(
+                check_app.not_replaceable(self.app),
+                ["img2pdf is not a plain file in the app"],
+            )
 
     def test_the_check_finds_a_larger_app_or_image(self):
         image = self.app.with_name("Some.dmg")
@@ -307,7 +358,9 @@ class AppFilesTest(unittest.TestCase):
         with (
             mock.patch.multiple(
                 check_app,
-                problems=lambda *_: [],
+                problems=lambda _: [],
+                missing_scanner_libraries=lambda _: [],
+                not_replaceable=lambda _: [],
                 python_modules=lambda _: set(),
                 too_large=lambda *_: [],
             ),
@@ -318,6 +371,28 @@ class AppFilesTest(unittest.TestCase):
             self.assertRaisesRegex(SystemExit, "^no license notice of a$"),
         ):
             check_app.main()
+
+    def test_every_check_can_stop_the_build(self):
+        checks = (
+            "problems",
+            "missing_scanner_libraries",
+            "not_replaceable",
+            "unlicensed",
+            "too_large",
+        )
+        for name in checks:
+            found = {
+                n: mock.Mock(return_value=[n] if n == name else []) for n in checks
+            }
+            with (
+                self.subTest(name),
+                mock.patch.multiple(check_app, **found),
+                mock.patch.object(check_app, "python_modules", lambda _: set()),
+                mock.patch.object(source_notices, "in_app", return_value={}),
+                mock.patch.object(sys, "argv", ["check_app.py", str(self.app)]),
+                self.assertRaisesRegex(SystemExit, f"^{name}$"),
+            ):
+                check_app.main()
 
     def test_no_app(self):
         shutil.rmtree(self.app)

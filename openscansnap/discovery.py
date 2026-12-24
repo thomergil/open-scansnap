@@ -19,6 +19,7 @@ left 16 bits (mac_hostid; hostid_mac says which interface's). A scanner paired b
 ScanSnap Home on this Mac therefore accepts it.
 """
 
+import contextlib
 import ipaddress
 import logging
 import re
@@ -46,7 +47,7 @@ REPLY_MAX = 512
 # The iX500's 132-byte reply: offsets and lengths (verified 2026-11-22)
 REPLY_ADDRESS = 0x10
 REPLY_MAC, MAC_LEN = 0x1C, 6
-# "<model>-<serial>"; the backend reads VENS_REG_NAME_LEN (16) of it
+# "<model>-<serial>", as the backend reads it (VENS_REG_NAME_LEN)
 REPLY_NAME, NAME_LEN = 0x28, 64
 REPLY_HOSTID, HOSTID_LEN = 0x7C, 8
 # <model>-<serial>; a model may hold "-" (fi-7160), a serial not
@@ -133,6 +134,35 @@ def find(
             if found:
                 break
     return found
+
+
+def ask(
+    host: str, rounds: int = ROUNDS, round_seconds: float = ROUND_SECONDS
+) -> Found | None:
+    """The scanner at host, an IPv4 address on any network; None when none
+    answers there. Raises OSError when this Mac has no way to host."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.connect((host, PORT))  # it then receives from host alone
+        packets = search_packets(sock.getsockname()[0])
+        for _ in range(rounds):
+            deadline = time.monotonic() + round_seconds
+            # a packet that did not arrive, as while the scanner's Wi-Fi
+            # wakes up, fails a later call
+            for packet in packets:
+                with contextlib.suppress(OSError):
+                    sock.send(packet)
+            while (left := deadline - time.monotonic()) > 0:
+                sock.settimeout(left)
+                try:
+                    scanner = parse_reply(sock.recv(REPLY_MAX), host)
+                except TimeoutError:
+                    break
+                except OSError as e:
+                    log.debug("asking %s: %s", host, e)
+                    continue
+                if scanner is not None:
+                    return scanner
+    return None
 
 
 def search_packets(address: str) -> list[bytes]:

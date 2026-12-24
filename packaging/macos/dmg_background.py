@@ -1,10 +1,9 @@
 """Draw the disk image's background: the app's name, and an arrow from the
 app's icon to the Applications folder (python dmg_background.py OUT.tiff; run
-by build-macos.sh). Drawn at 1x and 2x and joined into one TIFF, which
+by package.sh). Drawn at 1x and 2x and joined into one TIFF, which
 Finder shows sharp on Retina screens.
 
-The layout matches dmg_settings.py: a WINDOW-sized window, the icons centered
-on APP_SPOT and APPLICATIONS_SPOT.
+dmg_layout.py has the size of the window and where the icons are.
 """
 
 import subprocess
@@ -12,13 +11,12 @@ import sys
 import tempfile
 from pathlib import Path
 
+from dmg_layout import APP_SPOT, APPLICATIONS_SPOT, WINDOW
 from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from openscansnap import APP_NAME, appicon
 
-WINDOW = (640, 350)  # points
-APP_SPOT, APPLICATIONS_SPOT = (145, 165), (495, 165)  # icon centers
 PAPER = (246, 244, 239)
 BORDER = (226, 222, 214)
 TITLE = (28, 36, 44)

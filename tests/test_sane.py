@@ -1,8 +1,10 @@
 """SANE configuration written for the Wi-Fi scanner, and the scan command's
 checks before it scans."""
 
+import errno
 import os
 import plistlib
+import re
 import shutil
 import signal
 import stat
@@ -106,12 +108,52 @@ class ScannerTest(unittest.TestCase):
                     *sane.USB_LINES,
                     "option wifi-hostid 0x1122334455667788",
                     "option wifi-password 1234",
-                    "# scanner 00:80:92:00:be:ef",
+                    "option wifi-scanner-mac 00:80:92:00:be:ef",
                     f"wifi {HOST}",
                 ],
             )
             self.assertEqual(sane.configured(), scanner)
             self.assertEqual(sane.device(scanner), sane.DEVICE_PREFIX + HOST)
+
+    def test_config_of_0_1_10_is_written_anew(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(sane, "CONFIG_DIR", Path(tmp) / "sane.d"),
+        ):
+            sane.CONFIG_DIR.mkdir()
+            conf = sane.CONFIG_DIR / "fujitsu.conf"
+            conf.write_text(
+                "\n".join(
+                    [
+                        *sane.USB_LINES,
+                        "option wifi-hostid 0x1122334455667788",
+                        "option wifi-password 1234",
+                        "# scanner 00:80:92:00:be:ef",
+                        f"wifi {HOST}\n",
+                    ]
+                )
+            )
+            sane.ensure_config()
+            self.assertIn("option wifi-scanner-mac 00:80:92:00:be:ef", conf.read_text())
+            self.assertNotIn("# scanner", conf.read_text())
+            self.assertEqual(
+                sane.configured(),
+                sane.Scanner(HOST, 0x1122334455667788, "1234", "00:80:92:00:be:ef"),
+            )
+
+    def test_usb_ids_are_those_of_sane(self):
+        """Every ScanSnap SANE lists, but for the two without a duplex feeder."""
+        listed = sane.bundle.ROOT / "sane-backends/backend/fujitsu.conf.in"
+        if not listed.exists():
+            self.skipTest("needs sane-backends")
+        found = dict(
+            re.findall(r"^#ScanSnap (\S+)\nusb (.+)$", listed.read_text(), re.MULTILINE)
+        )
+        for name in ("iX100", "SV600"):
+            del found[name]
+        self.assertIn(f"usb {sane.USB_IDS['S1500']}\n", listed.read_text())
+        # listed by another name
+        self.assertEqual(sane.USB_IDS, found | {"S1500": sane.USB_IDS["S1500"]})
 
     def test_config_without_password_or_address_reads_back(self):
         with (
@@ -121,6 +163,14 @@ class ScannerTest(unittest.TestCase):
             scanner = sane.Scanner(HOST, HOSTID)
             sane.write_config(scanner)
             self.assertEqual(sane.configured(), scanner)
+
+    def test_a_backend_that_does_not_load_says_why(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(sane.bundle, "SANE_BACKENDS", Path(tmp)),
+        ):
+            self.assertFalse(sane.bundle.wifi_capable())
+            self.assertIn(tmp, sane.bundle.wifi_problem())
 
     def test_missing_config_is_none(self):
         with (
@@ -195,6 +245,12 @@ class ScannerTest(unittest.TestCase):
                 ):
                     plist.write_bytes(content)
                     self.assertIsNone(sane.scansnap_home_hostid())
+            plist.write_bytes(b"no plist")
+            with (
+                mock.patch.object(sane, "SCANSNAP_HOME_SETTINGS", plist),
+                self.assertLogs("openscansnap.sane", "WARNING"),
+            ):
+                self.assertIsNone(sane.scansnap_home_hostid())
             with mock.patch.object(sane, "SCANSNAP_HOME_SETTINGS", Path(tmp) / "none"):
                 self.assertIsNone(sane.scansnap_home_hostid())
 
@@ -236,6 +292,68 @@ class ScannerTest(unittest.TestCase):
             self.assertTrue(set(sane.USB_LINES) <= set(conf.read_text().splitlines()))
             self.assertEqual(sane.configured(), scanner)  # the rest kept
 
+    def test_a_config_that_cannot_be_written_anew_is_used_as_it_is(self):
+        """Its folder is a link, as a dotfile manager makes: 0.1.10 used it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            scanner = sane.Scanner(HOST, HOSTID, "1234", "00:80:92:00:be:ef")
+            with (
+                mock.patch.object(sane, "CONFIG_DIR", Path(tmp) / "real" / "sane.d"),
+                mock.patch.object(sane, "USB_LINES", ()),
+            ):
+                conf = sane.write_config(scanner)
+            before = conf.read_text()
+            (Path(tmp) / "link").symlink_to(Path(tmp) / "real")
+            with (
+                mock.patch.object(sane, "CONFIG_DIR", Path(tmp) / "link" / "sane.d"),
+                self.assertLogs("openscansnap.sane", "WARNING") as logged,
+            ):
+                for _ in range(3):  # at each attempt to connect
+                    sane.ensure_config()
+                self.assertEqual(sane.configured(), scanner)
+            self.assertEqual(conf.read_text(), before)
+            self.assertEqual(len(logged.output), 1)
+
+    def test_a_hardware_address_the_backend_does_not_take_is_none(self):
+        """In a file that cannot be written anew: the backend skips comments,
+        and options after the wifi line."""
+        mac = "00:80:92:00:be:ef"
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(sane, "CONFIG_DIR", Path(tmp) / "sane.d"),
+        ):
+            conf = sane.write_config(sane.Scanner(HOST, HOSTID))
+            text = conf.read_text()
+            for line in (f"# scanner {mac}", f"option wifi-scanner-mac {mac}"):
+                conf.write_text(f"{text}{line}\n")
+                full = OSError(errno.ENOSPC, "No space left on device", tmp)
+                sane._warn_not_updated.cache_clear()
+                with (
+                    self.subTest(line),
+                    mock.patch.object(sane, "write_config", side_effect=full),
+                    self.assertLogs("openscansnap.sane", "WARNING") as logged,
+                ):
+                    for n in range(3):
+                        full.filename = f"{tmp}/.random{n}"
+                        sane.ensure_config()
+                    self.assertIsNone(sane.configured().mac)
+                self.assertEqual(len(logged.output), 1)
+                sane.ensure_config()  # there is room again
+                self.assertEqual(sane.configured().mac, mac)
+
+    def test_a_hardware_address_after_its_wifi_line_is_put_before_it(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(sane, "CONFIG_DIR", Path(tmp) / "sane.d"),
+        ):
+            scanner = sane.Scanner(HOST, HOSTID, None, "00:80:92:00:BE:EF")
+            conf = sane.write_config(scanner)
+            right = conf.read_text()
+            *others, mac, wifi = right.splitlines()
+            conf.write_text("\n".join([*others, wifi, mac]) + "\n")
+            sane.ensure_config()
+            self.assertEqual(conf.read_text(), right)
+            self.assertEqual(scanner.mac, "00:80:92:00:be:ef")
+
     def test_config_is_private_even_if_it_was_not(self):
         with (
             tempfile.TemporaryDirectory() as tmp,
@@ -265,17 +383,65 @@ class ModelTest(unittest.TestCase):
                 self.assertIn("--ald=yes", offered.options)
                 self.assertNotIn("--ald=yes", not_offered.options)
 
-    def test_known_models_only_request_available_options(self):
-        for name, known in sane.MODELS.items():
-            with self.subTest(name=name):
-                offered = sane.model_named(name, has_auto_length=True)
-                not_offered = sane.model_named(name, has_auto_length=False)
-
-                self.assertEqual(offered, known)
-                self.assertEqual(not_offered, replace(known, options=()))
+    def test_what_each_model_needs(self):
+        # as seen on these models (AGENTS.md); a model not known: as the S1500
+        for name, has_auto_length, options, backing_beside in (
+            ("ScanSnap S1500", True, ("--ald=yes",), True),
+            ("ScanSnap S1500", False, (), True),
+            ("ScanSnap iX500", True, (), False),
+            ("ScanSnap iX500", False, (), False),
+            ("ScanSnap iX1600", True, ("--ald=yes",), True),
+            ("ScanSnap iX1600", False, (), True),
+        ):
+            with self.subTest(name=name, has_auto_length=has_auto_length):
+                model = sane.model_named(name, has_auto_length)
+                self.assertEqual(
+                    (model.name, model.options, model.backing_beside),
+                    (name, options, backing_beside),
+                )
 
 
 class ScanCommandTest(unittest.TestCase):
+    def scanimage(self, script):
+        """sane.scan with script as scanimage, and the model's own option."""
+        with tempfile.TemporaryDirectory() as tmp:
+            program = Path(tmp) / "scanimage"
+            program.write_text(f"#!/bin/sh\n{script}\n")
+            program.chmod(0o755)
+            out = Path(tmp) / "out"
+            out.mkdir()
+            with (
+                mock.patch.object(sane, "CONFIG_DIR", Path(tmp) / "sane.d"),
+                mock.patch.object(sane, "SCANIMAGE", program),
+            ):
+                sane.scan(out, sane.Target("dev", sane.Model("M", ("--own=yes",))))
+
+    def test_scanimage_is_given_the_models_options(self):
+        with self.assertRaisesRegex(sane.ScanError, "dev.*--resolution 300.*--own=yes"):
+            self.scanimage('echo "$*" >&2; exit 1')
+
+    def test_what_stopped_a_scan_is_told(self):
+        for said, told in (
+            ("sane_start: Document feeder jammed", "Paper jam"),
+            ("sane_read: Scanner cover is open", "cover is open"),
+            ("sane_read: Error during device I/O", "Lost the connection"),
+            ("sane_start: Out of memory", "Out of memory"),
+        ):
+            script = (
+                f"echo 'scanimage: {said}' >&2;"
+                "echo 'Batch terminated, 0 pages scanned' >&2; exit 9"
+            )
+            with (
+                self.subTest(said),
+                self.assertRaisesRegex(sane.ScanError, told),
+                self.assertLogs("openscansnap.sane", "WARNING"),
+            ):
+                self.scanimage(script)
+
+    def test_an_empty_feeder_is_told_apart(self):
+        with self.assertRaises(sane.NoPaper):
+            self.scanimage("exit 7")
+
     def test_interrupt_during_launch_cancels_the_new_child(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)

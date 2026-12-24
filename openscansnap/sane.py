@@ -5,6 +5,7 @@ docs/DEVELOPMENT.md. Its configuration lives in CONFIG_DIR, not in the build tre
 """
 
 import contextlib
+import functools
 import ipaddress
 import logging
 import os
@@ -13,11 +14,12 @@ import re
 import signal
 import subprocess
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from xml.parsers.expat import ExpatError
 
-from . import bundle, files
+from . import bundle, discovery, files
 
 log = logging.getLogger(__name__)
 
@@ -33,19 +35,36 @@ BACKEND = "fujitsu"
 DEVICE_PREFIX = "fujitsu:wifi:"
 # Device name for the first scanner on USB. The patched backend uses
 # "fujitsu:usb" so it does not probe Wi-Fi scanners; stock SANE has no Wi-Fi
-# support and opens its first scanner by the bare backend name. USB_LINES
-# hold the USB vendor and product IDs of the iX500 and the S1500/S1500M,
-# copied from SANE's fujitsu.conf.
+# support and opens its first scanner by the bare backend name.
 WIFI_CAPABLE = bundle.wifi_capable()
 USB_DEVICE = f"{BACKEND}:usb" if WIFI_CAPABLE else BACKEND
-USB_LINES = ("usb 0x04c5 0x132b", "usb 0x04c5 0x11a2")
-# The configuration's lines, as write_config writes them. The "# scanner"
-# line holds the scanner's hardware address, for following it to a new IP
-# address; SANE skips it as a comment.
+# The ScanSnaps in SANE's fujitsu.conf that scan both sides of a sheet at once
+# (not the iX100 and SV600), by USB vendor and product ID
+USB_IDS = {
+    "S500": "0x04c5 0x10fe",
+    "S500M": "0x04c5 0x1135",
+    "S510": "0x04c5 0x1155",
+    "S510M": "0x04c5 0x116f",
+    "S1500": "0x04c5 0x11a2",
+    "iX500": "0x04c5 0x132b",
+    "iX500EE": "0x04c5 0x13f3",
+    "iX1300": "0x04c5 0x162c",
+    "iX1400": "0x04c5 0x1630",
+    "iX1500": "0x04c5 0x159f",
+    "iX1600": "0x04c5 0x1632",
+    "iX2400": "0x05ca 0x03e3",
+}
+USB_LINES = tuple(f"usb {ids}" for ids in USB_IDS.values())
+# The configuration's lines, as write_config writes them. With the scanner's
+# hardware address, the backend sends this Mac's HostID and the password to no
+# other device, and the app can follow the scanner to a new IP address. Up to
+# 0.1.10 the address was in a comment (OLD_MAC_LINE), which SANE skips.
 WIFI_LINE = re.compile(r"^wifi\s+(\S+)\s*$", re.MULTILINE)
 HOSTID_LINE = re.compile(r"^option wifi-hostid\s+(\S+)\s*$", re.MULTILINE)
 PASSWORD_LINE = re.compile(r"^option wifi-password\s+(\S+)\s*$", re.MULTILINE)
-SCANNER_LINE = re.compile(r"^# scanner\s+(\S+)\s*$", re.MULTILINE)
+MAC_LINE = re.compile(r"^option wifi-scanner-mac\s+(\S+)\s*$", re.MULTILINE)
+OLD_MAC_LINE = re.compile(r"^# scanner\s+(\S+)\s*$", re.MULTILINE)
+MAC = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}", re.IGNORECASE)
 PAGE_PATTERN = "page%04d.tif"
 EXIT_NO_DOCS = 7  # scanimage: the feeder is empty
 STDERR_TAIL = 20  # lines of scanimage stderr logged on failure
@@ -79,6 +98,14 @@ CANCELLED = "Canceled"
 BUSY = "Device busy"
 REFUSED = "Access to resource has been denied"
 REFUSED_MESSAGE = "Scanner refused this Mac or the scanner password"
+# The same for failures during a scan, and what to tell of each
+FAILURES = {
+    "Document feeder jammed": "Paper jam: open the scanner's cover and take the paper out",
+    "Scanner cover is open": "The scanner's cover is open: close it",
+    "Error during device I/O": (
+        "Lost the connection to the scanner: check that it is on and connected"
+    ),
+}
 BUSY_MESSAGE = (
     "Scanner busy: quit ScanSnap Home and its menu bar item, or wait a minute"
 )
@@ -98,12 +125,33 @@ class NotFound(NotSetUp):
     """No scanner answered the search to set one up."""
 
 
+class NotConfirmed(NotSetUp):
+    """Scanners answered (found), but none names this Mac: the user must say
+    which one to use."""
+
+    def __init__(self, message: str, found: Sequence[discovery.Found] = ()):
+        super().__init__(message)
+        self.found = tuple(found)
+
+
 class Refused(ScanError):
     """The scanner refused the password or the HostID."""
 
 
 class Busy(ScanError):
     """Another program is using the scanner."""
+
+
+class NoPaper(ScanError):
+    """The feeder was empty."""
+
+
+class MissingTesseract(ScanError):
+    """Tesseract is not installed, or does not run."""
+
+
+class MissingLanguages(ScanError):
+    """Tesseract lacks the data of a language to read."""
 
 
 class BadConfiguration(ScanError):
@@ -138,6 +186,12 @@ class Scanner:
         object.__setattr__(self, "host", str(address))  # as the config file spells it
         if not 0 < self.hostid <= HOSTID_MAX:
             raise ScanError(f"HostID must be between 1 and 0x{HOSTID_MAX:x}")
+        if self.mac is not None:
+            if not MAC.fullmatch(self.mac):
+                raise ScanError(
+                    "The scanner's hardware address must be like 00:00:5e:00:53:99"
+                )
+            object.__setattr__(self, "mac", self.mac.lower())  # as discovery has it
         if self.password is not None and not re.fullmatch(
             rf"[!-~]{{1,{PASSWORD_MAX}}}", self.password
         ):
@@ -153,8 +207,11 @@ def scansnap_home_hostid() -> int | None:
         with open(SCANSNAP_HOME_SETTINGS, "rb") as f:
             settings = plistlib.load(f)
         scanners = list(settings.get("Common", {}).get("Wifi Connected Scanner", []))
-    except (OSError, ValueError, ExpatError, AttributeError, TypeError):
-        return None  # none there, or not as ScanSnap Home writes it
+    except FileNotFoundError:
+        return None  # ScanSnap Home was never here
+    except (OSError, ValueError, ExpatError, AttributeError, TypeError) as e:
+        log.warning("cannot read ScanSnap Home's settings: %s", type(e).__name__)
+        return None
     for scanner in scanners:
         try:
             hostid = int(scanner.get("AutoConnectInfo_ScannerInfo", {}).get("HostID"))
@@ -189,7 +246,7 @@ def _write_config(directory: Path, scanner: Scanner | None) -> Path:
         if scanner.password:
             lines.append(f"option wifi-password {scanner.password}")
         if scanner.mac:
-            lines.append(f"# scanner {scanner.mac}")
+            lines.append(f"option wifi-scanner-mac {scanner.mac}")
         lines.append(f"wifi {scanner.host}")
     conf = directory / f"{BACKEND}.conf"
     files.replace_file(conf, ("\n".join(lines) + "\n").encode(), files.PRIVATE_FILE)
@@ -200,9 +257,11 @@ def _write_config(directory: Path, scanner: Scanner | None) -> Path:
 
 
 def configured() -> Scanner | None:
-    """The Wi-Fi scanner write_config configured; None when there is no
-    configuration or it is for USB only. Raises BadConfiguration, naming the
-    file, when it cannot be read or names no scanner this program can use."""
+    """The Wi-Fi scanner configured, as the backend reads it: with the
+    hardware address only from a line that counts (_mac_counts). None when
+    there is no configuration or it is for USB only. Raises BadConfiguration,
+    naming the file, when it cannot be read or names no scanner this program
+    can use."""
     conf = CONFIG_DIR / f"{BACKEND}.conf"
     try:
         text = conf.read_text()
@@ -210,14 +269,22 @@ def configured() -> Scanner | None:
         return None
     except (OSError, UnicodeDecodeError) as e:
         raise BadConfiguration(f"{conf}: {e}") from e
+    return _parsed(conf, text, MAC_LINE.search(text) if _mac_counts(text) else None)
+
+
+def _mac_counts(text: str) -> bool:
+    """Whether the backend takes the hardware address in a configuration: its
+    options are for the wifi lines after them."""
+    host, mac = WIFI_LINE.search(text), MAC_LINE.search(text)
+    return host is not None and mac is not None and mac.start() < host.start()
+
+
+def _parsed(conf: Path, text: str, mac: re.Match | None) -> Scanner | None:
     lines = {
-        name: pattern.search(text)
-        for name, pattern in (
-            ("host", WIFI_LINE),
-            ("hostid", HOSTID_LINE),
-            ("password", PASSWORD_LINE),
-            ("mac", SCANNER_LINE),
-        )
+        "host": WIFI_LINE.search(text),
+        "hostid": HOSTID_LINE.search(text),
+        "password": PASSWORD_LINE.search(text),
+        "mac": mac,
     }
     if not (lines["host"] or lines["hostid"]):
         return None  # for USB only
@@ -243,18 +310,31 @@ def device(scanner: Scanner) -> str:
 
 def ensure_config() -> None:
     """A configuration that finds a scanner on USB: written where there is
-    none, and the USB lines added to one written without them. Raises
-    BadConfiguration for a configuration that cannot be used."""
+    none, and written anew where the backend would miss a part of it: one from
+    an earlier version (without all of the USB lines, or with OLD_MAC_LINE), or
+    with the MAC_LINE after the wifi line that it is for. One that cannot be
+    written anew (its folder is a link, the disk is full) is used as it is.
+    Raises BadConfiguration for a configuration that cannot be used."""
     conf = CONFIG_DIR / f"{BACKEND}.conf"
     if not conf.exists():
         write_config(None)
         return
     try:
-        lines = conf.read_text().splitlines()
+        text = conf.read_text()
     except (OSError, UnicodeDecodeError) as e:
         raise BadConfiguration(f"{conf}: {e}") from e
-    if not all(line in lines for line in USB_LINES):
-        write_config(configured())
+    mac = MAC_LINE.search(text) or OLD_MAC_LINE.search(text)
+    if (mac and not _mac_counts(text)) or not set(USB_LINES) <= set(text.splitlines()):
+        before = _parsed(conf, text, mac)
+        try:
+            write_config(before)
+        except OSError as e:
+            _warn_not_updated(conf, e.strerror or str(e))
+
+
+@functools.cache  # found again at each of the app's attempts to connect
+def _warn_not_updated(conf: Path, why: str) -> None:
+    log.warning("cannot bring %s up to date: %s", conf, why)
 
 
 @dataclass(frozen=True)
@@ -385,7 +465,7 @@ def scan(out_dir: Path, target: Target) -> list[Path]:
     elif said:
         log.debug("scanimage said:\n%s", "\n".join(said))
     if process.returncode == EXIT_NO_DOCS and not pages:
-        raise ScanError("No paper in the scanner")
+        raise NoPaper("No paper in the scanner")
     if process.returncode in (0, EXIT_NO_DOCS):
         return pages
     if BUSY in stderr:
@@ -397,11 +477,20 @@ def scan(out_dir: Path, target: Target) -> list[Path]:
             raise Refused(REFUSED_MESSAGE)
         message = REFUSED_MESSAGE
     else:
-        last = said[-1:] or ["no message"]
-        message = f"Scanning failed: {last[0]}"
+        message = failure_message(said)
     if pages:
         raise ScanStopped(message, pages)
     raise ScanError(message)
+
+
+def failure_message(said: list[str]) -> str:
+    """What to tell of a scan that failed, from the lines scanimage wrote."""
+    for text, message in FAILURES.items():
+        if any(text in line for line in said):
+            return message
+    # after an error, scanimage only counts the pages it finished
+    reasons = [line for line in said if not line.startswith("Batch terminated")]
+    return f"Scanning failed: {(reasons or ['no message'])[-1]}"
 
 
 def completed_sides(out_dir: Path) -> list[Path]:

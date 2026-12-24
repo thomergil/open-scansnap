@@ -16,11 +16,14 @@ import platform
 import signal
 import socket
 import sys
+import textwrap
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from enum import Enum, StrEnum, auto
 from pathlib import Path
 from typing import NamedTuple
+from urllib.parse import quote
 
 import objc
 from AppKit import (
@@ -45,11 +48,14 @@ from AppKit import (
     NSGraphicsContext,
     NSImage,
     NSImageSymbolConfiguration,
+    NSLinkAttributeName,
     NSMenu,
     NSMenuItem,
     NSModalResponseOK,
+    NSMutableAttributedString,
     NSOpenPanel,
     NSPanel,
+    NSPopUpButton,
     NSScreen,
     NSSecureTextField,
     NSStatusBar,
@@ -58,7 +64,9 @@ from AppKit import (
     NSTerminateLater,
     NSTerminateNow,
     NSTextField,
+    NSTextView,
     NSVariableStatusItemLength,
+    NSView,
     NSWindowStyleMaskClosable,
     NSWindowStyleMaskNonactivatingPanel,
     NSWindowStyleMaskTitled,
@@ -85,6 +93,7 @@ from . import (
     appicon,
     bundle,
     config,
+    discovery,
     job,
     logs,
     monitor,
@@ -159,6 +168,15 @@ MARK_DESCRIPTIONS = {
 }
 ICONS = tuple(Icon(on, mark) for on in (True, False) for mark in MARK_DESCRIPTIONS)
 PASSWORD_FIELD_WIDTH, PASSWORD_FIELD_HEIGHT = 220.0, 24.0  # points
+SCANNERS_WIDTH = 400.0  # the list of scanners found, in points
+NOTE_GAP = 14.0  # points between a dialog's note and its field
+NOTE_INSET = 6.0  # points: lines a dialog's note up with its title
+# PFU's page with a picture of where each model's label is, shown for the model
+# in the link. Linked to, never copied: PFU's terms allow only that
+LABEL_PAGE = (
+    "https://www.pfu.ricoh.com/imaging/downloads/manual/ss_webhelp/en/help/webhelp/"
+    "topic/tb_account_serial.html?model={model}"
+)
 TESSERACT_VARIANT_SEPARATOR = "_"
 # Tesseract's kinds of one language (chi_sim), as the menu names them
 TESSERACT_VARIANTS = {
@@ -170,6 +188,7 @@ ON_STATES = {State.READY, State.PAPER, State.SCANNING}
 # what keeps the scanner from use until the user acts (the menu says what)
 ERROR_STATES = {
     State.NOT_SET_UP,
+    State.NOT_CONFIRMED,
     State.BAD_CONFIGURATION,
     State.UNUSABLE,
     State.BUSY,
@@ -178,7 +197,7 @@ ERROR_STATES = {
 REFRESH_SECONDS = 0.25
 # Quit waits this long for the scanner to be released; a call to a scanner
 # that does not answer can take longer, and the scanner then drops the
-# reservation by itself within 30 s.
+# reservation by itself about 40 s after the last keep-alive.
 QUIT_WAIT_SECONDS = 2.0
 LOG_FILE = config.LOG_DIR / "open-scansnap.log"
 STDERR_FD = 2  # the process's standard error, which native libraries write to
@@ -192,9 +211,13 @@ BELOW_MENU_BAR = 8.0
 LOCAL_NETWORK_PROBE_PORT = 9  # the discard port (RFC 863)
 FOLDER_CHARS = 40  # the longest scans folder shown whole in the menu
 ELLIPSIS = "…"
+DETAIL_COLUMNS = 56  # characters in a line of the menu's detail
+# How often to look whether the PDF of the scan kept for review is still there
+PRUNE_SECONDS = 60.0
 
 TEXT = {
     State.NOT_SET_UP: "Not set up",
+    State.NOT_CONFIRMED: "Scanner found, not in use yet",
     State.BAD_CONFIGURATION: "Scanner configuration damaged",
     State.UNUSABLE: "Scanner cannot be used",
     State.OFFLINE: "Scanner off or out of reach",
@@ -210,7 +233,7 @@ TEXT = {
     "choose": "Choose",
     "show_on_paper": "Show window when paper is loaded",
     "review_after_scan": reviewwindow.AFTER_SCAN_MENU_TITLE,
-    "debug": "Debug mode",
+    "debug": f"Debug mode (keeps the original images of {job.RAW_SCANS_KEPT} scans)",
     "making": "Processing…",
     "making_step": "Processing {step}/{steps}…",
     "ready_again": "{processing} Ready to scan again.",
@@ -243,6 +266,25 @@ TEXT = {
     "network": "Network: {name}",
     "network_none": "Network: none set up",
     "wifi": "Set up Wi-Fi…",
+    "find": "Find scanner on Wi-Fi…",
+    "finding": "Looking for scanners…",
+    "find_title": "Which scanner is yours?",
+    "find_detail": (
+        "Compare the serial number with the one on your scanner's label (SER NO.), "
+        "on the back of an iX500 and on the bottom of other models. {picture}."
+    ),
+    "find_picture": "See where the label is",  # a link
+    "find_name": "{model}, serial number {serial}",
+    "find_paired": "{name} (set up with this Mac)",
+    "use": "Use scanner",
+    "not_found": "No scanner found",
+    "nothing_kept": "No scan to review",
+    "nothing_kept_detail": (
+        "The app forgets a scan when its PDF is deleted, moved or renamed. If the "
+        "PDF is still where it was saved, the log says why the scan cannot be "
+        f"shown: {config.home_relative(config.LOG_DIR)}"
+    ),
+    "cannot_open_folder": "Cannot open the scans folder",
     "cancel": "Cancel",
     "login_approval": f"Allow {APP_NAME} in System Settings > General > Login Items",
     "login_failed": f"Could not open {APP_NAME} at login: {{reason}}",
@@ -254,15 +296,21 @@ HINT = {
         f"is, allow {APP_NAME} in System Settings > Privacy & Security > Local "
         "Network."
     ),
-    State.BAD_CONFIGURATION: "Delete that file to set the scanner up again.",
+    State.NOT_CONFIRMED: f"To use yours, choose {TEXT['find']} in the app's menu.",
+    State.BAD_CONFIGURATION: (
+        f"Delete that file, or choose {TEXT['find']} in the app's menu, to set the "
+        "scanner up again."
+    ),
     State.OFFLINE: (
         "Open the scanner's paper chute to turn it on. If it is on, plug in its "
         "USB cable, or check that its Wi-Fi switch is on and it is on this Mac's "
-        "network."
+        f"network. For another scanner, choose {TEXT['find']} in the app's menu."
     ),
     State.BUSY: "Quit ScanSnap Home, including its menu bar item.",
     State.REFUSED: (
-        f"If its password was changed, choose {TEXT['password']} in this menu."
+        f"If its password was changed, choose {TEXT['password']} in the app's menu. "
+        "If it was set up with another computer, plug in its USB cable and choose "
+        f"{TEXT['wifi']}"
     ),
 }
 
@@ -324,6 +372,12 @@ def describe(snapshot: Snapshot) -> tuple[str, str]:
         else:
             detail = message or hint
     return TEXT[snapshot.state], detail
+
+
+def needs_user(snapshot: Snapshot) -> bool:
+    """Whether the detail line says what the user can do: then the menu shows
+    it too, not only the window."""
+    return snapshot.state in {*ERROR_STATES, State.OFFLINE} or bool(snapshot.failure)
 
 
 def processing_line(snapshot: Snapshot) -> str:
@@ -491,15 +545,64 @@ def request_local_network(host: str) -> None:
             log.debug("local network request to %s: %s", host, e)
 
 
-def confirm(title: str, body: str, action: str) -> bool:
-    """Whether the user chooses action over Cancel."""
+def ask(
+    title: str, body: str, field, action: str, *, on_return: bool = True, note=None
+) -> bool:
+    """Whether the user chooses action over Cancel, with field filled in.
+    Without on_return, the Return key does not choose it: for a question that
+    can appear while the user types in another app. note: a view shown above
+    field, for a text that body cannot be."""
     panel = NSAlert.alloc().init()
     panel.setMessageText_(title)
     panel.setInformativeText_(body)
-    panel.addButtonWithTitle_(action)
+    panel.setAccessoryView_(field if note is None else above(note, field))
+    button = panel.addButtonWithTitle_(action)
+    if not on_return:
+        button.setKeyEquivalent_("")
     panel.addButtonWithTitle_(TEXT["cancel"])
+    panel.window().setInitialFirstResponder_(field)
     NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
     return activity.answer(panel) == NSAlertFirstButtonReturn
+
+
+def above(top: NSView, bottom: NSView) -> NSView:
+    """A view with top above bottom."""
+    (width, height), (bottom_width, bottom_height) = (
+        top.frame().size,
+        bottom.frame().size,
+    )
+    both = NSView.alloc().initWithFrame_(
+        NSMakeRect(0, 0, max(width, bottom_width), height + NOTE_GAP + bottom_height)
+    )
+    top.setFrameOrigin_(NSMakePoint(0, bottom_height + NOTE_GAP))
+    both.addSubview_(top)
+    both.addSubview_(bottom)
+    return both
+
+
+def text_with_link(text: str, link: str, width: float, delegate) -> NSTextView:
+    """text, width points wide, in which the words link are a link; delegate is
+    told of a click (textView_clickedOnLink_atIndex_)."""
+    shown = NSMutableAttributedString.alloc().initWithString_attributes_(
+        text,
+        {
+            NSFontAttributeName: NSFont.systemFontOfSize_(NSFont.systemFontSize()),
+            NSForegroundColorAttributeName: NSColor.labelColor(),
+        },
+    )
+    shown.addAttribute_value_range_(
+        NSLinkAttributeName, link, (text.index(link), len(link))
+    )
+    view = NSTextView.alloc().initWithFrame_(NSMakeRect(0, 0, width, 0))
+    view.setEditable_(False)
+    view.setDrawsBackground_(False)
+    view.textContainer().setLineFragmentPadding_(NOTE_INSET)
+    view.textStorage().setAttributedString_(shown)
+    view.setDelegate_(delegate)
+    view.layoutManager().ensureLayoutForTextContainer_(view.textContainer())
+    used = view.layoutManager().usedRectForTextContainer_(view.textContainer())
+    view.setFrameSize_(NSMakeSize(width, math.ceil(used.size.height)))
+    return view
 
 
 def alert(title: str, body: str) -> None:
@@ -523,6 +626,8 @@ class MenuBar(NSObject):
         self.seen: Snapshot | None = None  # the snapshot shown; None before the first
         self.quit_state = QuitState.RUNNING
         self.quitting_since = 0.0  # time.monotonic() when quitting began
+        self.pruned = time.monotonic()  # when the scans kept were last checked
+        self.pruning: threading.Thread | None = None
         # macOS asked to quit (applicationShouldTerminate_) and waits for
         # replyToApplicationShouldTerminate_ once the quit is done
         self.reply_when_done = False
@@ -538,11 +643,16 @@ class MenuBar(NSObject):
         self.item.button().setImage_(self.icons[Icon(False, None)])
         menu = NSMenu.alloc().init()
         menu.setAutoenablesItems_(False)
+        menu.setDelegate_(self)  # menuNeedsUpdate_
         self.wifi_window = None  # opened from the menu
         self.about_panel = None
+        self.asked = False  # whether the user was asked which scanner to use
+        self.scanner_choices = None  # the list in that question
         # what is: the scanner's state, which scanner, its Wi-Fi network
         self.status_line = self.add(menu, "")
         self.status_line.setEnabled_(False)
+        self.detail_line = self.add(menu, "")
+        self.detail_line.setEnabled_(False)
         problem = open_at_login()
         if problem:
             self.add(menu, problem).setEnabled_(False)
@@ -558,6 +668,7 @@ class MenuBar(NSObject):
         self.review_item.setEnabled_(self.reviewable)
         self.password_item = self.add(menu, TEXT["password"], "enterPassword:")
         self.wifi_item = self.add(menu, TEXT["wifi"], "setUpWifi:")
+        self.find_item = self.add(menu, TEXT["find"], "findScanner:")
         menu.addItem_(NSMenuItem.separatorItem())
         # where scans go
         self.open_folder = self.add(menu, "", "openFolder:")
@@ -756,10 +867,18 @@ class MenuBar(NSObject):
         snapshot = self.monitor.snapshot
         if self.quit_state == QuitState.FINISHING:
             self.finish_quitting(snapshot)
-        if self.quit_state != QuitState.RUNNING or snapshot == self.seen:
+        if self.quit_state != QuitState.RUNNING:
+            return
+        self.prune_when_due(snapshot)
+        self.ask_when_found(snapshot)
+        if snapshot == self.seen:
             return
         status, detail = describe(snapshot)
         self.status_line.setTitle_(status)
+        self.detail_line.setHidden_(not needs_user(snapshot))
+        self.detail_line.setAttributedTitle_(small("\n".join(wrapped(detail))))
+        # over USB the scanner is there already
+        self.find_item.setHidden_(not sane.WIFI_CAPABLE or snapshot.via == Via.USB)
         self.scan_item.setEnabled_(can_scan(snapshot))
         self.password_item.setHidden_(snapshot.state != State.REFUSED)
         self.show_wifi(snapshot)
@@ -813,8 +932,38 @@ class MenuBar(NSObject):
 
     def reviewLastScan_(self, _sender) -> None:
         latest = self.store.latest()
-        if latest is not None:
-            self.open_review(latest)
+        if latest is None:
+            self.show_reviewable(False)
+            alert(TEXT["nothing_kept"], TEXT["nothing_kept_detail"])
+            return
+        self.open_review(latest)
+
+    @objc.python_method
+    def prune_when_due(self, snapshot: Snapshot) -> None:
+        """Forget the scans whose PDF was deleted: looked at now and then, on
+        a thread of its own, as the folder can be on a slow drive."""
+        now = time.monotonic()
+        if working(snapshot) or now - self.pruned < PRUNE_SECONDS:
+            return
+        if self.pruning is not None and self.pruning.is_alive():
+            return  # the drive does not answer
+        self.pruned = now
+        self.pruning = threading.Thread(target=self.prune, name="prune", daemon=True)
+        self.pruning.start()
+
+    @objc.python_method
+    def prune(self) -> None:
+        clear_review(self.store)
+        AppHelper.callAfter(self.show_reviewable, self.store.latest() is not None)
+
+    @objc.python_method
+    def show_reviewable(self, there: bool) -> None:
+        """Whether the last scan is still there to review. A scan that was not
+        kept leaves nothing, though an older one may be held open."""
+        self.reviewable = self.reviewable and there
+        self.review_item.setEnabled_(
+            self.reviewable and not working(self.monitor.snapshot)
+        )
 
     @objc.python_method
     def show_icon(self, icon: Icon, *, busy: bool) -> None:
@@ -853,7 +1002,15 @@ class MenuBar(NSObject):
 
     def openFolder_(self, _sender) -> None:
         folder = self.settings.out_dir
-        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            alert(
+                TEXT["cannot_open_folder"],
+                f"{folder}: {e.strerror}. To use another folder, choose "
+                f"{TEXT['change_folder']}",
+            )
+            return
         NSWorkspace.sharedWorkspace().openURL_(NSURL.fileURLWithPath_(str(folder)))
 
     def changeFolder_(self, _sender) -> None:
@@ -866,6 +1023,7 @@ class MenuBar(NSObject):
         panel.setMessage_(TEXT["change_folder"].rstrip("…"))
         panel.setDirectoryURL_(NSURL.fileURLWithPath_(str(self.settings.out_dir)))
         NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
+        panel.setPreventsApplicationTerminationWhenModal_(False)  # as activity.answer
         if panel.runModal() == NSModalResponseOK:
             self.save_setting("out_dir", config.home_relative(Path(panel.URL().path())))
 
@@ -923,23 +1081,130 @@ class MenuBar(NSObject):
         self.wifi_window.open()
 
     def enterPassword_(self, _sender) -> None:
-        panel = NSAlert.alloc().init()
-        panel.setMessageText_(TEXT["password_title"])
-        panel.setInformativeText_(TEXT["password_detail"])
         field = NSSecureTextField.alloc().initWithFrame_(
             NSMakeRect(0, 0, PASSWORD_FIELD_WIDTH, PASSWORD_FIELD_HEIGHT)
         )
-        panel.setAccessoryView_(field)
-        panel.addButtonWithTitle_(TEXT["save"])
-        panel.addButtonWithTitle_(TEXT["cancel"])
-        panel.window().setInitialFirstResponder_(field)
-        NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
-        if activity.answer(panel) != NSAlertFirstButtonReturn:
+        if not ask(
+            TEXT["password_title"], TEXT["password_detail"], field, TEXT["save"]
+        ):
             return
         try:
             scanner.set_password(str(field.stringValue()))
         except sane.ScanError as e:
             alert(TEXT["cannot_save"], str(e))
+
+    @objc.python_method
+    def ask_when_found(self, snapshot: Snapshot) -> None:
+        """Ask which scanner to use when the setup found some that do not name
+        this Mac: once, as a scanner nearby can stay another's."""
+        if snapshot.found and not self.asked:
+            self.asked = True
+            # when the app is idle: in this timer it would hold the timer up, and
+            # callAfter also runs under an open menu or another dialog
+            self.performSelector_withObject_afterDelay_("askWhichScanner:", None, 0)
+
+    def askWhichScanner_(self, _object) -> None:
+        found = self.monitor.snapshot.found
+        # disabled while the user searches, which asks too
+        idle = self.quit_state == QuitState.RUNNING and self.find_item.isEnabled()
+        if found and idle:
+            self.choose_scanner(found)
+        else:
+            self.asked = False  # not now: when it is found again
+
+    def findScanner_(self, _sender) -> None:
+        """Look for scanners on the network, and use the only one, or the one the
+        user picks."""
+        self.find_item.setEnabled_(False)
+        self.find_item.setTitle_(TEXT["finding"])
+        threading.Thread(target=self.search, name="search", daemon=True).start()
+
+    @objc.python_method
+    def search(self) -> None:
+        found, problem = [], scanner.NOT_FOUND
+        try:
+            found = scanner.search()
+        except Exception as e:  # shown, not lost with the thread
+            log.exception("looking for scanners failed")
+            problem = str(e)
+        AppHelper.callAfter(self.offer, found, problem)
+
+    @objc.python_method
+    def offer(self, found: list[discovery.Found], problem: str) -> None:
+        """The search from the menu ended; problem: why it found none."""
+        self.find_item.setTitle_(TEXT["find"])
+        self.find_item.setEnabled_(True)
+        if not found:
+            hint = HINT[State.NOT_SET_UP]
+            alert(TEXT["not_found"], f"{problem}. {hint}")
+            return
+        if len(found) == 1:
+            self.use_scanner(found[0])
+        else:
+            self.choose_scanner(found)
+
+    @objc.python_method
+    def choose_scanner(self, found: Sequence[discovery.Found]) -> None:
+        """Ask which of the scanners found to use, and use it. No search starts
+        meanwhile: it would ask again on top of this question."""
+        self.asked = True
+        choices = NSPopUpButton.alloc().initWithFrame_pullsDown_(
+            NSMakeRect(0, 0, SCANNERS_WIDTH, PASSWORD_FIELD_HEIGHT), False
+        )
+        for each in found:
+            name = TEXT["find_name"].format(model=each.model, serial=each.serial)
+            if scanner.is_ours(each):
+                name = TEXT["find_paired"].format(name=name)
+            # through the menu: addItemWithTitle_ drops an equal title before
+            item = choices.menu().addItemWithTitle_action_keyEquivalent_(name, None, "")
+            item.setRepresentedObject_(each.model)  # for the link
+        self.scanner_choices = choices
+        picture = TEXT["find_picture"]
+        note = text_with_link(
+            TEXT["find_detail"].format(picture=picture), picture, SCANNERS_WIDTH, self
+        )
+        self.find_item.setEnabled_(False)
+        try:
+            chosen = ask(
+                TEXT["find_title"],
+                "",
+                choices,
+                TEXT["use"],
+                on_return=False,
+                note=note,
+            )
+        finally:
+            self.find_item.setEnabled_(True)
+        if chosen:
+            self.use_scanner(found[choices.indexOfSelectedItem()])
+
+    @objc.python_method
+    def use_scanner(self, found: discovery.Found) -> None:
+        try:
+            scanner.use(found)
+        except sane.ScanError as e:
+            alert(TEXT["cannot_save"], str(e))
+            return
+        self.monitor.reconnect()
+
+    def textView_clickedOnLink_atIndex_(self, _view, _link, _index) -> bool:
+        """Show where the label is on the scanner selected in the question."""
+        model = self.scanner_choices.selectedItem().representedObject()
+        page = LABEL_PAGE.format(model=quote(model.lower()))
+        NSWorkspace.sharedWorkspace().openURL_(NSURL.URLWithString_(page))
+        return True
+
+    def menuNeedsUpdate_(self, _menu) -> None:
+        """The menu is about to open: show the settings as they are in the
+        file, which may have been changed by hand."""
+        try:
+            settings = config.load()
+        except config.ConfigError as e:
+            log.warning("cannot read the settings: %s", e)
+            return
+        if settings != self.settings:
+            self.settings = settings
+            self.show_settings()
 
     def chooseMode_(self, sender) -> None:
         self.save_setting("scan.mode", str(sender.representedObject()))
@@ -1022,7 +1287,11 @@ class MenuBar(NSObject):
         signum, signalled = signalled, None
         log.info("quitting on %s", signal.Signals(signum).name)
         tell(TEXT["quit_signal"])
-        NSApplication.sharedApplication().terminate_(None)
+        # after this timer's call: terminate_ returns only once the app may quit,
+        # and that takes the timer (applicationShouldTerminate_)
+        NSApplication.sharedApplication().performSelector_withObject_afterDelay_inModes_(
+            "terminate:", None, 0, [NSRunLoopCommonModes]
+        )
 
     @objc.python_method
     def begin_quitting(self) -> bool:
@@ -1068,10 +1337,26 @@ class MenuBar(NSObject):
             app.terminate_(None)  # asks applicationShouldTerminate_: done
 
 
+def small(text: str) -> NSAttributedString:
+    """text for a second, smaller line of the menu."""
+    return NSAttributedString.alloc().initWithString_attributes_(
+        text, {NSFontAttributeName: NSFont.menuFontOfSize_(DETAIL_POINTS)}
+    )
+
+
+def wrapped(text: str) -> list[str]:
+    """text in lines that fit the menu; a long path is cut into parts."""
+    return textwrap.wrap(text, DETAIL_COLUMNS)
+
+
 def menu_languages(chosen: list[str]) -> list[str]:
     """The languages for the menu, by name: the Tesseract languages
     installed that macOS can name, and those already chosen."""
-    installed = [code for code in pages.installed_languages() if language_name(code)]
+    try:
+        there = pages.installed_languages()
+    except sane.MissingTesseract:  # logged, and told when scanning
+        there = []
+    installed = [code for code in there if language_name(code)]
     extra = [c for c in chosen if c not in installed and c != AUTOMATIC_LANGUAGE]
     codes = [*installed, *extra]
     return sorted(codes, key=language_title)
@@ -1211,6 +1496,8 @@ def main() -> None:
         platform.mac_ver()[0],
         platform.python_version(),
     )
+    if not sane.WIFI_CAPABLE:
+        log.warning("scanning over USB only: %s", bundle.wifi_problem())
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)  # no Dock icon
     app.setApplicationIconImage_(appicon.image())  # in alerts, also outside the .app
     try:

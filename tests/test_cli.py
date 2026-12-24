@@ -140,6 +140,9 @@ class RemedyTest(unittest.TestCase):
         for error, command in (
             (sane.NotFound("No scanner found"), "setup --host"),
             (sane.NotSetUp("No scanner set up"), "openscansnap setup"),
+            (sane.NotConfirmed("Found X"), "To use yours"),
+            (sane.MissingLanguages("nld"), "install tesseract-lang"),
+            (sane.MissingTesseract("does not run"), "install tesseract"),
             (sane.Refused("refused"), "setup --password"),
             (sane.BadConfiguration("fujitsu.conf: x"), "Delete the file"),
         ):

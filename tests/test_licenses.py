@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "packaging" / "m
 import conda_licenses
 import licenses
 import native_notices
+import sane_source
 import source_notices
 
 
@@ -137,12 +138,70 @@ class LicensesTest(unittest.TestCase):
             self.assertEqual(conda_licenses.wheels(prefix, app), ["wheel"])
         self.assertEqual(conda_licenses.sparkle_version(app), "2.1")
 
+    def test_the_headers_in_a_package(self):
+        """The notices must be of the headers that the package was built with."""
+        info = self.tmp / "pikepdf/info"
+        native = self.enterContext(
+            mock.patch.object(conda_licenses, "NATIVE", self.tmp / "native")
+        )
+        record = {
+            "name": "pikepdf",
+            "version": "1",
+            "extracted_package_dir": info.parent,
+        }
+        self.enterContext(
+            mock.patch.multiple(
+                conda_licenses,
+                carried=lambda *_: [record],
+                native_only=lambda records, _: records,
+                wheels=lambda *_: [],
+                sparkle_version=lambda _: "3",
+            )
+        )
+        built_with = "url: https://x.org/noarch/nanobind-{}-pyh5ded981_0.conda\n"
+        recipe = write(info / "recipe/rendered_recipe.yaml", built_with.format("3.1.0"))
+        source = "https://github.com/wjakob/nanobind/archive/v3.1.0.tar.gz"
+        write(self.tmp / "native/pikepdf-1.txt", f"{source}\n")
+        write(self.tmp / "native/sparkle-3.txt", "Sparkle's")
+        conda_licenses.copy_native(native, self.tmp, self.tmp / "a")
+        recipe.write_text(built_with.format("3.2.0"))
+        with self.assertRaisesRegex(licenses.MissingLicense, "v3.2.0.*native_notices"):
+            conda_licenses.copy_native(native, self.tmp, self.tmp / "b")
+        recipe.write_text("- nanobind")
+        with self.assertRaisesRegex(licenses.MissingLicense, r"pikepdf: nanobind \[\]"):
+            conda_licenses.copy_native(native, self.tmp, self.tmp / "c")
+
+    def test_only_the_gpl(self):
+        for license, only in (
+            ("GPL-3.0-only", True),
+            ("GPL-2.0-only AND MIT", True),
+            ("GPL-2.0-only OR FTL", False),
+            ("GPL-3.0-only WITH GCC-exception-3.1", False),
+            ("LGPL-2.1-or-later", False),
+            ("MIT", False),
+        ):
+            with self.subTest(license):
+                self.assertEqual(licenses.only_gpl(license), only)
+        with self.assertRaisesRegex(SystemExit, "pkg is under the GPL"):
+            self.python({"pkg": {"pkg/LICENSE": "a"}}, license="GPL-3.0-only")
+        app = self.tmp / "A.app"
+        self.conda("readline", {"COPYING": "gpl"}, "GPL-3.0-only")
+        with (
+            mock.patch.multiple(
+                conda_licenses,
+                native_names=lambda _: set(),
+                copy_native=lambda *_: None,
+            ),
+            self.assertRaisesRegex(SystemExit, "readline is under the GPL"),
+        ):
+            conda_licenses.main(self.tmp / "conda", app)
+
     def test_code_under_the_lgpl_can_be_replaced(self):
         # fpdf2 imports the last, which is adapted from Blink's LGPL code
         for module in ("img2pdf", "fpdf", "fontTools.svgLib.path.arc"):
             self.assertIn(module, licenses.REPLACEABLE_MODULES)
 
-    def python(self, installed, *requirements):
+    def python(self, installed, *requirements, license="MIT"):
         def distribution(name):
             if name not in installed:
                 raise PackageNotFoundError(name)
@@ -150,7 +209,7 @@ class LicensesTest(unittest.TestCase):
             info = site / f"{name}-1.dist-info"
             write(
                 info / "METADATA",
-                f"Name: {name}\nVersion: 1\nLicense-Expression: MIT\n",
+                f"Name: {name}\nVersion: 1\nLicense-Expression: {license}\n",
             )
             for relative, text in installed[name].items():
                 write(site / relative, text)
@@ -323,8 +382,7 @@ class LicensesTest(unittest.TestCase):
         with (
             mock.patch.object(licenses, "homebrew_prefix", lambda: prefix),
             mock.patch.object(licenses, "linked_libraries", lambda b: loads.get(b, [])),
-            mock.patch.object(licenses, "SANE", sane),
-            mock.patch.object(licenses, "SANE_BASE", base),
+            mock.patch.multiple(sane_source, SANE=sane, BASE=base),
             mock.patch.object(
                 licenses, "copy_python_licenses", return_value=[("pkg", "MIT")]
             ),
@@ -349,7 +407,7 @@ class LicensesTest(unittest.TestCase):
                 "- indirect",
                 "## Other (Other/)",
                 "- pkg: MIT",
-                f"at commit {base}",
+                f"\n{base}, which",
                 "Independent JPEG Group",
                 "https://github.com/lxml/lxml/tree/lxml-",
             ):
@@ -560,7 +618,10 @@ class NativeNoticesTest(unittest.TestCase):
             "libzlib": "- http://zlib.net/z-1.tar.gz\n- https://example.com/z-1.tar.gz",
             "old": "url: http://example.com/old-1.tar.gz",
             "llvm": "url: https://example.com/tags/llvmorg-1.2.3.zip",
-            "scipy": "url: https://example.com/s.tgz",
+            "scipy": "url: https://example.com/s.tgz\n"
+            "url: https://example.com/pythran-0.19.0-pyh_0.conda",
+            "pikepdf": "url: https://example.com/p.tgz\n"
+            "url: https://example.com/nanobind-3.1.0-pyh_0.conda",
         }
         with tempfile.TemporaryDirectory() as folder:
             records = []
@@ -575,12 +636,13 @@ class NativeNoticesTest(unittest.TestCase):
                     conda_licenses,
                     carried=lambda *_: records,
                     native_only=lambda records, _: records,
-                    wheels=lambda *_: ["lxml", "wheel"],
+                    wheels=lambda *_: ["lxml", "scikit-image", "wheel"],
                     sparkle_version=lambda _: "3",
                 ),
                 mock.patch.multiple(
                     native_notices,
                     version=lambda _: "2",
+                    read_json=lambda url: {"sha": f"commit-of-{url[-6:]}"},
                     sdist=lambda name, number: f"{name}-{number}",
                     lxml_sources=lambda: [
                         "https://x.org/tree/1",
@@ -592,6 +654,7 @@ class NativeNoticesTest(unittest.TestCase):
                 write(Path(folder) / "c/info/recipe/meta.yaml", "no address")
                 with self.assertRaisesRegex(licenses.MissingLicense, "no source"):
                     list(native_notices.sources(1, 2))
+        pythran = "https://github.com/serge-sans-paille/pythran/archive/0.19.0.tar.gz"
         self.assertEqual(
             found,
             {
@@ -599,7 +662,13 @@ class NativeNoticesTest(unittest.TestCase):
                 "libzlib": ["https://example.com/z-1.tar.gz"],
                 "old": ["https://example.com/old-1.tar.gz"],
                 "llvm": ["https://example.com/tags/llvmorg-1.2.3.tar.gz"],
-                "scipy": ["https://example.com/s.tgz", native_notices.PYTHRAN],
+                "scipy": ["https://example.com/s.tgz", pythran],
+                "scikit-image": ["scikit-image-2", pythran],
+                "pikepdf": [
+                    "https://example.com/p.tgz",
+                    "https://github.com/wjakob/nanobind/archive/v3.1.0.tar.gz",
+                    "https://github.com/Tessil/robin-map/archive/commit-of-v3.1.0.tar.gz",
+                ],
                 "lxml": ["lxml-2", "https://x.org/x.tar.xz"],
                 "wheel": ["wheel-2"],
                 "sparkle": [native_notices.SPARKLE.format("3")],

@@ -22,22 +22,15 @@ from importlib.metadata import version
 from pathlib import Path, PurePosixPath
 
 import conda_licenses
-from conda_licenses import NATIVE, info, native_file
+from conda_licenses import NATIVE, native_file, recipe
 from licenses import MissingLicense, is_license, lxml_sources
 from source_notices import NOTICE, RULE
 
 ARCHIVE = re.compile(r"https?://\S+?(?:\.tar\.\w+|\.tgz|(?<=/)llvmorg-[\d.]+\.zip)\b")
-PYTHRAN = "https://github.com/serge-sans-paille/pythran/archive/0.19.0.tar.gz"
-# Headers compiled into packages that do not have them in their own source.
-# robin-map's commit is that of ext/robin_map in this version of nanobind
-HEADERS = {
-    "pikepdf": (
-        "https://github.com/wjakob/nanobind/archive/v3.1.0.tar.gz",
-        "https://github.com/Tessil/robin-map/archive/4ec1bf19c6a96125ea22062f38c2cf5b958e448e.tar.gz",
-    ),
-    "scikit-image": (PYTHRAN,),
-    "scipy": (PYTHRAN,),
-}
+# nanobind has robin-map as a submodule, which its own archive leaves out
+NANOBIND = re.compile(r"/nanobind/archive/(.+)\.tar\.gz$")
+SUBMODULE = "https://api.github.com/repos/wjakob/nanobind/contents/ext/robin_map?ref={}"
+ROBIN_MAP = "https://github.com/Tessil/robin-map/archive/{}.tar.gz"
 SPARKLE = "https://github.com/sparkle-project/Sparkle/archive/refs/tags/{}.tar.gz"
 # The parts of the sources of whole compilers that are in the app
 FOLDERS = {
@@ -127,28 +120,39 @@ def download(urls: list[str], folder: Path) -> dict[str, Path]:
     return archives
 
 
+def read_json(url: str):
+    with urllib.request.urlopen(url) as page:
+        return json.load(page)
+
+
+def with_submodule(url: str) -> list[str]:
+    nanobind = NANOBIND.search(url)
+    if not nanobind:
+        return [url]
+    return [url, ROBIN_MAP.format(read_json(SUBMODULE.format(nanobind[1]))["sha"])]
+
+
 def sdist(name: str, number: str) -> str:
-    with urllib.request.urlopen(f"https://pypi.org/pypi/{name}/{number}/json") as page:
-        urls = json.load(page)["urls"]
+    urls = read_json(f"https://pypi.org/pypi/{name}/{number}/json")["urls"]
     return next(file["url"] for file in urls if file["packagetype"] == "sdist")
 
 
 def sources(prefix: Path, app: Path) -> Iterator[tuple[str, str, list[str]]]:
     """Each package with native code in the app: name, version and archives."""
-    records = conda_licenses.carried(prefix, app)
-    for record in conda_licenses.native_only(records, app):
-        recipes = info(record) / "recipe"
-        recipe = next(recipes.glob("meta.yaml"), recipes / "rendered_recipe.yaml")
-        found = ARCHIVE.findall(recipe.read_text())
+    records = conda_licenses.native_only(conda_licenses.carried(prefix, app), app)
+    headers = conda_licenses.header_sources(records)
+    parts = {name: with_submodule(url) for name, url in headers.items()}
+    parts["lxml"] = [url for url in lxml_sources() if ARCHIVE.match(url)]
+    for record in records:
+        name = record["name"]
+        found = ARCHIVE.findall(recipe(record))
         if not found:
-            raise MissingLicense(f"no source archive in {recipe}")
+            raise MissingLicense(f"no source archive in the recipe of {name}")
         # zlib.net, which a recipe names with http, removes old versions
         url = next((url for url in found if url.startswith("https")), found[0])
         # GitHub has a .tar.gz of each .zip, and zlib.net has https too
         url = url.replace(".zip", ".tar.gz").replace("http://", "https://")
-        name = record["name"]
-        yield name, record["version"], [url, *HEADERS.get(name, ())]
-    parts = HEADERS | {"lxml": filter(ARCHIVE.match, lxml_sources())}
+        yield name, record["version"], [url, *parts.get(name, ())]
     for name in conda_licenses.wheels(prefix, app):
         number = version(name)
         yield name, number, [sdist(name, number), *parts.get(name, ())]

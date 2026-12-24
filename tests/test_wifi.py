@@ -3,6 +3,7 @@ Needs the patched SANE built into sane-prefix/ (see docs/DEVELOPMENT.md)."""
 
 import argparse
 import contextlib
+import ctypes
 import io
 import os
 import re
@@ -15,6 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 import fake_ix500
+import fake_usb
 import numpy as np
 import pikepdf
 from fake_ix500 import FakeIX500, Scanner
@@ -24,12 +26,19 @@ from test_pages import LETTER, text_page
 from openscansnap import __main__ as cli
 from openscansnap import bundle, config, job, monitor, pages, sane, saneapi
 
+SANE_SOURCE = Path(__file__).parent.parent / "sane-backends"
 HOSTID = 0x1122334455667788
 IX500 = sane.MODELS["ScanSnap iX500"]
-WIFI_DEVICE = sane.DEVICE_PREFIX + fake_ix500.HOST
-WIFI = sane.Target(WIFI_DEVICE, IX500)
-KEEP_ALIVE_WITHIN = 12  # seconds: the backend's VENS_KEEPALIVE_SECONDS, and some
 DEVICE = sane.DEVICE_PREFIX + fake_ix500.HOST
+WIFI = sane.Target(DEVICE, IX500)
+KEEP_ALIVE_WITHIN = 12  # seconds: the backend's VENS_KEEPALIVE_SECONDS, and some
+# Shorter than the iX500's 40 s, for a test to outlast it, but longer than a
+# pause of a busy Mac
+SHORT_RESERVATION = 18
+IDLE_SECONDS = 21  # more than the backend's VENS_IDLE_MAX
+# An iX500's sheet can be this long: 17628 / 1200 inch (VENS_AREA_LENGTH)
+LONGEST_SHEET_MM = 373.126
+GOOD, DEVICE_BUSY, IO_ERROR = 0, 3, 9  # SANE_Status
 BACKING = (232, 232, 232)  # the scanner's gray backing around the sheet
 SCAN_AREA = (LETTER[0] + 58, LETTER[1] + 100)
 LOCALLY_ADMINISTERED = 0x02  # first byte of a MAC that no vendor assigned
@@ -65,6 +74,20 @@ def color_of(path: Path) -> str:
     return "red" if r > b else "blue"
 
 
+@unittest.skipUnless(SANE_SOURCE.exists(), "needs the SANE source, sane-backends/")
+class VersionTest(unittest.TestCase):
+    def test_every_statement_of_the_backend_version_agrees(self):
+        found = {
+            path: re.search(pattern, (SANE_SOURCE / path).read_text())[1]
+            for path, pattern in {
+                "backend/fujitsu.c": r"#define BUILD (\d+)",
+                "doc/descriptions/fujitsu.desc": r':version "(\d+)"',
+                "doc/sane-fujitsu.man": r"describes backend version (\d+)",
+            }.items()
+        }
+        self.assertEqual(len(set(found.values())), 1, found)
+
+
 @unittest.skipUnless(
     bundle.wifi_capable() and sane.SCANIMAGE.exists(),
     "needs SANE built with Wi-Fi support into sane-prefix/",
@@ -85,6 +108,10 @@ class WifiTest(unittest.TestCase):
     def configure(self, hostid, password=None):
         with mock.patch.object(sane, "CONFIG_DIR", self.config):
             sane.write_config(sane.Scanner(fake_ix500.HOST, hostid, password))
+
+    def write_lines(self, *lines: str) -> None:
+        """A configuration as another program's user writes it."""
+        (self.config / "fujitsu.conf").write_text("\n".join(lines) + "\n")
 
     def scanimage(self, *args: str, debug: int = 0) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -157,7 +184,7 @@ class WifiTest(unittest.TestCase):
         with (
             mock.patch.object(sane, "CONFIG_DIR", self.config),
             tempfile.TemporaryDirectory() as work,
-            self.assertRaisesRegex(sane.ScanError, "Error during device I/O"),
+            self.assertRaisesRegex(sane.ScanError, "connection to the scanner"),
         ):
             sane.scan(Path(work), WIFI)  # no scanner answers
 
@@ -175,10 +202,105 @@ class WifiTest(unittest.TestCase):
         (mac,) = scanner.macs
         return mac
 
-    def test_own_stale_reservation_is_released(self):
-        scanner = Scanner(HOSTID, holder=self.own_mac())
+    def test_own_reservation_reported_busy_is_released(self):
+        # whether the iX500 answers its own holder BUSY is not known; if it
+        # does, a reservation left by a killed program must not lock us out
+        scanner = Scanner(HOSTID, holder=self.own_mac(), busy_until_released=True)
         self.assertTrue(self.listed(scanner))
-        self.assertIsNone(scanner.holder)
+        self.assertEqual(scanner.reservations, 2)  # refused, then granted
+        self.assertEqual(scanner.releases, 2)  # of the old one, and at the end
+
+    def test_a_scanner_that_wakes_up_is_waited_for(self):
+        scanner = Scanner(HOSTID, asleep=2 * fake_ix500.SEARCH_PACKETS)
+        self.assertTrue(self.listed(scanner))
+
+    def test_default_password_of_a_longer_name(self):
+        # a model with "-", and more than the 16 characters of an iX500's
+        name = b"ScanSnap-iX1600-TEST000001"
+        self.assertTrue(self.listed(Scanner(HOSTID, name=name)))
+
+    def test_only_the_scanner_with_the_configured_mac_is_used(self):
+        mac = fake_ix500.MAC.hex(":")
+        for option, used in (
+            (mac, True),
+            (mac.upper(), True),
+            ("00:00:5e:00:53:01", False),
+        ):
+            with self.subTest(option=option):
+                self.write_lines(
+                    f"option wifi-hostid 0x{HOSTID:016x}",
+                    f"option wifi-scanner-mac {option}",
+                    f"wifi {fake_ix500.HOST}",
+                )
+                scanner = Scanner(HOSTID)
+                with FakeIX500(scanner):
+                    result = self.scanimage("-d", DEVICE, "-n", debug=15)
+                self.assertGreater(scanner.searches, 0)
+                self.assertEqual(scanner.reservations > 0, used)  # it was sent secrets
+                self.assertEqual(result.returncode == 0, used, result.stderr)
+                self.assertNotIn(option, result.stderr)
+                if not used:
+                    self.assertIn("Error during device I/O", result.stderr)
+
+    def test_a_line_with_an_unusable_mac_is_not_used(self):
+        for option in (
+            "",
+            " 00:80:92:00:be",
+            " 0:80:92:00:be:ef",
+            " 00-80-92-00-be-ef",
+        ):
+            with self.subTest(option=option):
+                self.write_lines(
+                    f"option wifi-hostid 0x{HOSTID:016x}",
+                    f"option wifi-scanner-mac{option}",
+                    f"wifi {fake_ix500.HOST}",
+                )
+                scanner = Scanner(HOSTID)
+                with FakeIX500(scanner):
+                    result = self.scanimage("-d", DEVICE, "-n")
+                self.assertIn("Invalid argument", result.stderr)
+                self.assertEqual(scanner.searches, 0)
+
+    def test_the_mac_applies_to_the_lines_after_it(self):
+        self.write_lines(
+            f"option wifi-hostid 0x{HOSTID:016x}",
+            f"wifi {fake_ix500.HOST}",
+            "option wifi-scanner-mac none",
+            "wifi 127.0.0.2",
+        )
+        self.assertTrue(self.listed(Scanner(HOSTID)))
+
+    def test_hostids_in_every_format(self):
+        small = 1234567890123456  # 16 digits: decimal only after a 0
+        for text, hostid in (
+            # as wifi-paired-hostids has them
+            (f"{HOSTID:016x}", HOSTID),
+            ("0123456789abcdef", 0x0123456789ABCDEF),
+            (f"0x{HOSTID:X}", HOSTID),
+            (f"{HOSTID}", HOSTID),
+            (f"0{small}", small),
+            ("0x1f", 0x1F),
+        ):
+            with self.subTest(text=text):
+                self.write_lines(
+                    f"option wifi-hostid {text}", f"wifi {fake_ix500.HOST}"
+                )
+                self.assertTrue(self.listed(Scanner(hostid)))
+
+    def test_text_of_a_scanner_is_made_printable(self):
+        inquiry = fake_ix500.INQUIRY.replace(b"iX500", b"i\n\x1b[0")
+        with FakeIX500(Scanner(HOSTID, inquiry=inquiry)):
+            result = self.scanimage("-L", debug=15)
+        self.assertIn("ScanSnap i??[0", result.stdout)
+        self.assertNotIn("\x1b", result.stdout + result.stderr)
+
+    def test_impossible_sizes_and_resolutions_are_refused(self):
+        # bytes 5-8: the basic resolutions; 20-27: the size of the scan area
+        for start, value in ((5, bytes(2)), (7, bytes(2)), (20, b"\x7f\xff\xff\xff")):
+            vpd = bytearray(fake_ix500.VPD_F0)
+            vpd[start : start + len(value)] = value
+            with self.subTest(start=start):
+                self.assertFalse(self.listed(Scanner(HOSTID, vpd=bytes(vpd))))
 
     def test_client_without_hardware_address_has_a_stable_host_mac(self):
         # loopback has no MAC, as macOS hides the real one: the backend
@@ -243,6 +365,47 @@ class WifiTest(unittest.TestCase):
     def test_adf_back_keeps_only_backs(self):
         self.assertEqual(self.scan_colors("ADF Back"), ["blue", "blue"])
 
+    def test_gray_and_lineart_are_made_from_color(self):
+        # whatever modes the scanner says it has: over Wi-Fi it sends color
+        colorless = bytearray(fake_ix500.VPD_F0)
+        colorless[0x1C] &= 0x7F
+        for vpd in (fake_ix500.VPD_F0, bytes(colorless)):
+            for mode, stored in (("Gray", "L"), ("Lineart", "1")):
+                with self.subTest(mode=mode, color=vpd == fake_ix500.VPD_F0):
+                    sheet = (side(text_page()), side(None))
+                    result, sides = self.scan_sides(
+                        Scanner(HOSTID, vpd=vpd, sheets=[sheet]),
+                        *("--source", "ADF Duplex", "--mode", mode, "--format=tiff"),
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(len(sides), 2)
+                    with Image.open(sides[0]) as image:
+                        self.assertEqual(image.mode, stored)
+                        self.assertEqual(image.size[1], SCAN_AREA[1])
+
+    def test_a_side_of_more_than_three_mebibytes_arrives_whole(self):
+        # ScanSnap Home's READ asks for 3 MiB; a dense side can be larger
+        noise = np.random.default_rng(0).integers(
+            0, 256, (*SCAN_AREA[::-1], 3), "uint8"
+        )
+        dense = jpeg(Image.fromarray(noise))
+        self.assertGreater(len(dense), 3 * 2**20)
+        result, sides = self.scan_sides(
+            Scanner(HOSTID, sheets=[(dense, side(None))]), *sane.SCAN_OPTIONS
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(sides), 2)
+
+    def test_only_options_with_an_effect_are_offered(self):
+        with FakeIX500(Scanner(HOSTID)):
+            listed = self.scanimage("-d", DEVICE, "-A").stdout
+        for name in ("rif", "emphasis", "variance"):  # only in SET WINDOW
+            self.assertNotIn(f"--{name}", listed)
+        height = re.search(r"--page-height 0\.\.([\d.]+)mm", listed)
+        self.assertAlmostEqual(float(height[1]), LONGEST_SHEET_MM, delta=0.1)
+        self.assertNotIn("Wi-Fi setup", listed)
+        self.assertRegex(listed, r"(?s)Scanner:\n.*--scanner-model.*ScanSnap iX500")
+
     def assert_side_fails_cleanly(self, scanner: Scanner):
         result, sides = self.scan_sides(scanner, *sane.SCAN_OPTIONS)
         self.assertGreater(result.returncode, 0, result.stderr)  # an error, not a crash
@@ -255,17 +418,167 @@ class WifiTest(unittest.TestCase):
         garbage = b"\xff\xd8garbage\xff\xd9"
         self.assert_side_fails_cleanly(Scanner(HOSTID, sheets=[(garbage, garbage)]))
 
+    def test_only_baseline_color_images_are_accepted(self):
+        page = Image.new("RGB", SCAN_AREA, BACKING)
+        progressive, gray = io.BytesIO(), io.BytesIO()
+        page.save(progressive, "JPEG", progressive=True)
+        page.convert("L").save(gray, "JPEG")
+        for image in (progressive.getvalue(), gray.getvalue()):
+            self.assert_side_fails_cleanly(Scanner(HOSTID, sheets=[(image, image)]))
+
+    def test_a_side_without_its_end_is_told_as_incomplete(self):
+        for image in (side(None)[:-2], b""):
+            with self.subTest(length=len(image)):
+                scanner = Scanner(HOSTID, sheets=[(image, image)])
+                with FakeIX500(scanner):
+                    result = self.scanimage(
+                        *("-d", DEVICE, *sane.SCAN_OPTIONS),
+                        f"--batch={Path(self.tmp.name) / sane.PAGE_PATTERN}",
+                        debug=5,
+                    )
+                self.assertGreater(result.returncode, 0)
+                self.assertIn("no complete image", result.stderr)
+
     def test_truncated_side_fails_cleanly(self):
         whole = side(text_page())
         cut = whole[: len(whole) // 2] + b"\xff\xd9"
         self.assert_side_fails_cleanly(Scanner(HOSTID, sheets=[(cut, cut)]))
 
     def test_side_larger_than_the_scan_area_fails_cleanly(self):
-        longest = 17628 * 300 // 1200  # VENS_AREA_LENGTH at 300 dpi
+        longest = round(LONGEST_SHEET_MM / 25.4 * 300)
         for size in ((SCAN_AREA[0] + 200, SCAN_AREA[1]), (SCAN_AREA[0], longest + 100)):
             with self.subTest(size=size):
                 huge = jpeg(Image.new("RGB", size, BACKING))
                 self.assert_side_fails_cleanly(Scanner(HOSTID, sheets=[(huge, huge)]))
+
+    def once(self, command: int, reply):
+        """Scanner.respond that gives reply to the first such command."""
+        replies = {command: reply}
+        return lambda cdb: replies.pop(cdb[0], None)
+
+    def test_busy_during_a_scan_is_told_as_busy(self):
+        scanner = Scanner(HOSTID, sheets=[(side(None), side(None))])
+        scanner.respond = self.once(fake_ix500.START_PAPER, (fake_ix500.SCSI_BUSY, b""))
+        with self.assertRaisesRegex(sane.ScanError, "busy"):
+            self.sane_scan(scanner)
+
+    def test_a_scanner_lost_at_the_feeder_check_is_not_an_empty_feeder(self):
+        scanner = Scanner(HOSTID, sheets=[(side(None), side(None))])
+        scanner.respond = self.once(fake_ix500.HW_STATUS, fake_ix500.LOST)
+        with self.assertRaises(sane.ScanError) as raised:
+            self.sane_scan(scanner)
+        self.assertNotIn("No paper", str(raised.exception))
+
+    @contextlib.contextmanager
+    def libsane(self, scanner: Scanner):
+        """libsane in this process, with the fake scanner."""
+        with (
+            FakeIX500(scanner),
+            mock.patch.object(sane, "CONFIG_DIR", self.config),
+        ):
+            library = saneapi.Library()
+            lib = library._lib
+            lib.sane_start.argtypes = lib.sane_cancel.argtypes = [ctypes.c_void_p]
+            lib.sane_cancel.restype = None
+            try:
+                yield library
+            finally:
+                library.exit()
+
+    def test_a_search_of_local_scanners_uses_no_network(self):
+        scanner = Scanner(HOSTID)
+        with self.libsane(scanner) as library:
+            self.assertEqual(library.devices(), [])
+            self.assertEqual(scanner.searches, 0)
+            library.open(DEVICE).close()  # known, though it is not listed
+            self.assertEqual(library.devices(), [])
+
+    def test_a_corrected_password_is_used_at_the_next_listing(self):
+        scanner = Scanner(HOSTID)
+        with self.libsane(scanner) as library:
+            library.open(DEVICE).close()
+            scanner.password = "secret"
+            self.configure(HOSTID, "secret")
+            with self.assertRaises(saneapi.SaneError):
+                library.open(DEVICE)
+            everywhere = 0  # local_only
+            devices = ctypes.POINTER(ctypes.POINTER(saneapi._DeviceDescriptor))()
+            library._lib.sane_get_devices(ctypes.byref(devices), everywhere)
+            library.open(DEVICE).close()
+
+    def test_cancel_ends_the_job(self):
+        scanner = Scanner(HOSTID, sheets=[(side(None), side(None))])
+        with self.libsane(scanner) as library:
+            device = library.open(DEVICE)
+            opened = len(scanner.opcodes)
+            self.assertEqual(library._lib.sane_start(device._handle), GOOD)
+            self.assertNotIn(fake_ix500.END_JOB, scanner.opcodes[opened:])
+            library._lib.sane_cancel(device._handle)
+            self.assertEqual(scanner.opcodes[-1], fake_ix500.END_JOB)
+            device.close()
+
+    def test_the_connection_is_given_up_after_an_error_and_made_anew(self):
+        # a bad reply with a good one behind it, which must not be taken for
+        # the reply to the next command
+        bad = fake_ix500.command_reply(fake_ix500.GOOD, b"")[:16]
+        bad = bytes(4) + bad[4:]  # its length
+        stale = fake_ix500.command_reply(fake_ix500.GOOD, bytes(12))
+        scanner = Scanner(HOSTID, sheets=[(side(None), side(None))])
+        with self.libsane(scanner) as library:
+            device = library.open(DEVICE)
+            scanner.respond = self.once(fake_ix500.HW_STATUS, bad + stale)
+            for _ in range(2):
+                with self.assertRaises(saneapi.SaneError) as raised:
+                    device.read((monitor.PAPER,))
+                self.assertEqual(raised.exception.status, IO_ERROR)
+            # at once, not after VENS_IDLE_MAX
+            self.assertEqual(library._lib.sane_start(device._handle), GOOD)
+            device.close()
+
+    def test_a_failed_reconnection_is_tried_again(self):
+        scanner = Scanner(HOSTID, sheets=[(side(None), side(None))])
+        with self.libsane(scanner) as library:
+            device = library.open(DEVICE)
+            scanner.respond = self.once(fake_ix500.HW_STATUS, fake_ix500.LOST)
+            with self.assertRaises(saneapi.SaneError):
+                device.read((monitor.PAPER,))
+            scanner.holder = b"\x01" * 6
+            start = library._lib.sane_start
+            self.assertEqual(start(device._handle), DEVICE_BUSY)
+            self.assertEqual(start(device._handle), DEVICE_BUSY)
+            scanner.holder = None
+            self.assertEqual(start(device._handle), GOOD)
+            device.close()
+
+    def test_an_idle_connection_is_made_anew(self):
+        # without commands no keep-alives go out, and the reservation ends
+        scanner = Scanner(
+            HOSTID, sheets=[(side(None), side(None))], reservation_seconds=15
+        )
+        with self.libsane(scanner) as library:
+            device = library.open(DEVICE)
+            time.sleep(IDLE_SECONDS)
+            self.assertEqual(library._lib.sane_start(device._handle), GOOD)
+            device.close()
+        self.assertEqual(scanner.unreserved, [])
+
+    @unittest.skipUnless(fake_usb.shim(), "needs a C compiler and libusb's header")
+    def test_wifi_scanner_opens_by_name_after_one_on_usb(self):
+        usb = fake_usb.Scanner(fake_ix500.INQUIRY, fake_ix500.VPD_F0)
+        scanner = Scanner(HOSTID)
+        self.write_lines(
+            f"usb 0x{fake_usb.VENDOR:04x} 0x{fake_usb.PRODUCT:04x}",
+            f"option wifi-hostid 0x{HOSTID:016x}",
+            f"wifi {fake_ix500.HOST}",
+        )
+        with FakeIX500(scanner):
+            outcome = fake_usb.run(
+                usb,
+                self.config,
+                [["open", sane.USB_DEVICE], ["close"], ["open", DEVICE], ["close"]],
+            )
+        self.assertEqual(outcome.values, [None] * 4)
+        self.assertEqual(scanner.reservations, 2)  # to attach it, and to open it
 
     def test_bogus_residual_is_ignored(self):
         # a residual larger than the READ must not turn into a negative length
@@ -335,7 +648,9 @@ class WifiTest(unittest.TestCase):
         scanner = Scanner(
             HOSTID, sheets=[(side(marked("ALPHA")), side(None)), (garbage, garbage)]
         )
-        with self.assertRaisesRegex(sane.ScanError, "saved the sides scanned before"):
+        with self.assertRaisesRegex(
+            sane.ScanError, "sides scanned before that are saved"
+        ):
             self.run_job(scanner)
         (out,) = (Path(self.tmp.name) / "pdfs").glob("scan_*.pdf")
         text = subprocess.run(
@@ -489,15 +804,14 @@ class WifiTest(unittest.TestCase):
         self.assertEqual(snapshot.paper_loads, 1)
 
     def test_open_scanner_is_kept_alive(self):
-        # the iX500 ends a reservation 40 s after it began without keep-alives
-        scanner = Scanner(HOSTID)
+        scanner = Scanner(HOSTID, reservation_seconds=SHORT_RESERVATION)
         with (
             FakeIX500(scanner),
             mock.patch.object(sane, "CONFIG_DIR", self.config),
         ):
             library = saneapi.Library()
             try:
-                device = library.open(WIFI_DEVICE)
+                device = library.open(DEVICE)
                 deadline = time.monotonic() + KEEP_ALIVE_WITHIN
                 deadline += KEEP_ALIVE_WITHIN  # time for a second one
                 while len(scanner.keep_alives) < 2 and time.monotonic() < deadline:

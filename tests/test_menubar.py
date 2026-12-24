@@ -1,9 +1,9 @@
 """What the menu bar shows for each scanner state."""
 
 import importlib.util
-import inspect
 import signal
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,7 +11,7 @@ from unittest import mock
 
 from offscreen import Offscreen
 
-from openscansnap import job, options, sane
+from openscansnap import options, sane
 from openscansnap.monitor import Snapshot, State, Via
 from openscansnap.options import Quality, ScanMode, ShowThrough
 
@@ -140,26 +140,32 @@ class MenuBarTest(Offscreen):
     def test_signals_before_the_quit_begins_ask_to_quit_once(self):
         app = self.quitting()
         bar = self.quitting_bar(Snapshot(state=State.READY, making=1))
-        app.terminate_.side_effect = lambda _sender: bar.ask()
         self.menubar.quit_on_signals()
         signal.raise_signal(signal.SIGTERM)
         signal.raise_signal(signal.SIGHUP)
         bar.quit_if_signalled()
         bar.quit_if_signalled()
-        app.terminate_.assert_called_once()
+        # in the timer's own call it would wait for the timer, forever
+        app.terminate_.assert_not_called()
+        later = app.performSelector_withObject_afterDelay_inModes_
+        later.assert_called_once()
+        self.assertEqual(later.call_args.args[0], "terminate:")
+        self.assertIn(self.menubar.NSRunLoopCommonModes, later.call_args.args[3])
+        bar.ask()
         bar.monitor.stop.assert_called_once()  # the scanner is let go
 
     def test_a_quit_kept_for_review_can_be_asked_again_by_a_signal(self):
-        app = self.quitting()
+        self.quitting()
         bar = self.quitting_bar(Snapshot(state=State.READY), keeps_changes=True)
-        app.terminate_.side_effect = lambda _sender: bar.ask()
         self.menubar.quit_on_signals()
         signal.raise_signal(signal.SIGTERM)
         bar.quit_if_signalled()
+        bar.ask()  # as AppKit then does
         # else the next signal ends the test run
         self.assertNotEqual(signal.getsignal(signal.SIGTERM), signal.SIG_DFL)
         signal.raise_signal(signal.SIGTERM)
         bar.quit_if_signalled()
+        bar.ask()
         self.assertEqual(bar.review_window.discard_changes.call_count, 2)
         bar.monitor.stop.assert_not_called()
 
@@ -294,6 +300,7 @@ class MenuBarTest(Offscreen):
             {s for s, icon in shown.items() if icon == Icon(False, Mark.ALERT)},
             {
                 State.NOT_SET_UP,
+                State.NOT_CONFIRMED,
                 State.BAD_CONFIGURATION,
                 State.UNUSABLE,
                 State.BUSY,
@@ -537,23 +544,378 @@ class SettingsMenuTest(Offscreen):
             self.saved("scan_1")
         opened.assert_not_called()
 
-    def test_the_apps_scans_are_kept_for_review(self):
+    def test_a_scan_uses_the_settings_file_and_is_kept_for_review(self):
+        from openscansnap import menubar
+
+        target = sane.Target("fujitsu:usb", sane.Model(None))
+        for debug, raw in ((False, None), (True, self.config.RAW_DIR)):
+            self.path.write_text(
+                f'version = 3\nout_dir = "/scans"\ndebug = {str(debug).lower()}\n'
+                '[scan]\nmode = "photo"\n'
+            )
+            with (
+                self.subTest(debug=debug),
+                mock.patch.object(menubar.job, "scan", autospec=True) as scan,
+                mock.patch.object(menubar.job, "finish", autospec=True) as finish,
+            ):
+                make_pdf = menubar.scan_with_settings(target, self.store)
+                options, *rest = scan.call_args.args
+                self.assertEqual((options.mode, rest), (ScanMode.PHOTO, [target, raw]))
+                self.path.write_text("version = 3\n")  # changed after the scan
+                make_pdf(print)
+                finish.assert_called_once_with(
+                    scan.return_value, Path("/scans"), options, print, self.store.keep
+                )
+
+    def test_the_menu_says_what_to_do_about_a_problem(self):
+        for snapshot, told in (
+            (Snapshot(State.REFUSED), "Scanner password"),
+            (Snapshot(State.OFFLINE), "paper chute"),
+            (Snapshot(State.NOT_CONFIRMED, message="Found X"), "Find scanner"),
+            (Snapshot(State.READY, failure="Paper jam"), "Paper jam"),
+        ):
+            with (
+                self.subTest(snapshot=snapshot),
+                mock.patch.object(self.bar, "show_window"),
+            ):
+                self.watcher.snapshot = snapshot
+                self.bar.refresh_(None)
+                self.assertFalse(self.bar.detail_line.isHidden())
+                shown = str(self.bar.detail_line.attributedTitle().string())
+                self.assertIn(told, shown.replace("\n", " "))
+        self.watcher.snapshot = Snapshot(State.READY, message="Saved scan.pdf")
+        self.bar.refresh_(None)
+        self.assertTrue(self.bar.detail_line.isHidden())
+
+    def found(self, *hosts):
+        from openscansnap import discovery
+
+        return tuple(
+            discovery.Found(host, "iX500", "aa:aa:aa:aa:aa:aa", None, "X")
+            for host in hosts
+        )
+
+    def idle(self, mode=None):
+        """Let the run loop do what waits for the app to be idle."""
+        from Foundation import NSDate, NSDefaultRunLoopMode, NSRunLoop
+
+        end = NSDate.dateWithTimeIntervalSinceNow_(0.1)
+        while end.timeIntervalSinceNow() > 0:  # each run ends at the first event
+            NSRunLoop.currentRunLoop().runMode_beforeDate_(
+                mode or NSDefaultRunLoopMode, end
+            )
+
+    def finds(self, *hosts):
+        """The monitor finds scanners that do not name this Mac."""
+        self.watcher.snapshot = Snapshot(State.NOT_CONFIRMED, found=self.found(*hosts))
+        self.bar.refresh_(None)
+
+    def test_the_app_asks_once_about_the_scanners_found(self):
+        from AppKit import NSEventTrackingRunLoopMode
+
+        from openscansnap import menubar
+
+        with mock.patch.object(menubar, "ask", return_value=False) as asked:
+            self.finds("10.0.0.2", "10.0.0.3")
+            asked.assert_not_called()  # the timer goes on while the app asks
+            self.idle(NSEventTrackingRunLoopMode)
+            asked.assert_not_called()  # a menu is open
+            self.idle()
+            asked.assert_called_once()
+            self.finds("10.0.0.2")
+            self.idle()
+        asked.assert_called_once()
+        self.assertEqual(asked.call_args.args[2].numberOfItems(), 2)
+        self.watcher.reconnect.assert_not_called()  # cancelled
+
+    def test_no_question_about_a_scanner_no_longer_to_choose(self):
+        from openscansnap import menubar
+
+        with mock.patch.object(menubar, "ask", return_value=False) as asked:
+            self.finds("10.0.0.2")
+            self.watcher.snapshot = Snapshot(State.READY, via=Via.USB)
+            self.idle()
+            asked.assert_not_called()
+            self.finds("10.0.0.2")
+            self.bar.quit_state = menubar.QuitState.FINISHING
+            self.idle()
+            asked.assert_not_called()
+            self.bar.quit_state = menubar.QuitState.RUNNING
+            self.finds("10.0.0.2")
+            self.idle()
+        asked.assert_called_once()
+
+    def test_the_app_does_not_ask_while_the_user_searches(self):
         from openscansnap import menubar
 
         with (
-            mock.patch.object(
-                menubar.config, "load", return_value=mock.Mock(debug=False)
-            ),
-            mock.patch.object(menubar.job, "scan"),
-            mock.patch.object(menubar.job, "finish", autospec=True) as finish,
+            mock.patch.object(self.bar, "search"),
+            mock.patch.object(menubar, "alert"),
+            mock.patch.object(menubar, "ask", return_value=False) as asked,
         ):
-            menubar.scan_with_settings(
-                sane.Target("fujitsu:usb", sane.Model(None)), self.store
-            )(None)
-        handed = inspect.signature(job.finish).bind(
-            *finish.call_args.args, **finish.call_args.kwargs
-        )
-        self.assertEqual(handed.arguments["keep"], self.store.keep)
+            self.bar.findScanner_(None)
+            self.finds("10.0.0.2")
+            self.idle()
+            asked.assert_not_called()
+            self.bar.offer([], "none")  # it was still waking up
+            self.bar.refresh_(None)
+            self.idle()
+            asked.assert_called_once()
+
+    def test_a_search_that_asked_leaves_nothing_to_ask(self):
+        from openscansnap import menubar
+
+        with mock.patch.object(menubar, "ask", return_value=False) as asked:
+            self.bar.offer(self.found("10.0.0.2", "10.0.0.3"), "")
+            self.finds("10.0.0.2")
+            self.idle()
+        asked.assert_called_once()
+
+    def test_the_question_tells_scanners_apart_by_serial_number(self):
+        from openscansnap import discovery, menubar
+
+        found = [
+            discovery.Found("10.0.0.2", "iX500", "aa:aa:aa:aa:aa:aa", 1, "A1B2C30001"),
+            discovery.Found(
+                "10.0.0.3", "iX500", "bb:bb:bb:bb:bb:bb", None, "A1B2C30002"
+            ),
+        ]
+        with (
+            mock.patch.object(menubar.scanner, "this_hostid", return_value=1),
+            mock.patch.object(menubar, "ask", return_value=False) as asked,
+            self.assertNoLogs("openscansnap"),
+        ):
+            self.bar.choose_scanner(found)
+        choices = asked.call_args.args[2]
+        first, second = map(str, choices.itemTitles())
+        self.assertIn("A1B2C30001", first)
+        self.assertIn("set up with this Mac", first)
+        self.assertIn("A1B2C30002", second)
+        self.assertNotIn("set up with this Mac", second)
+        choices.sizeToFit()  # the longest one, in full
+        self.assertLessEqual(choices.frame().size.width, menubar.SCANNERS_WIDTH)
+
+    def test_a_link_shows_where_the_label_of_the_selected_scanner_is(self):
+        from AppKit import NSAlertFirstButtonReturn
+
+        from openscansnap import discovery, menubar
+
+        found = [
+            discovery.Found("10.0.0.2", "iX1600", "aa:aa:aa:aa:aa:aa", None, "X1"),
+            discovery.Found("10.0.0.3", "iX500", "bb:bb:bb:bb:bb:bb", None, "X2"),
+        ]
+
+        def answer(panel):
+            note, choices = panel.accessoryView().subviews()
+            choices.selectItemAtIndex_(1)
+            told = str(note.string())
+            link, (start, length) = (
+                note.textStorage().attribute_atIndex_effectiveRange_(
+                    "NSLink", told.index("See where"), None
+                )
+            )
+            self.assertEqual(told[start : start + length], menubar.TEXT["find_picture"])
+            note.clickedOnLink_atIndex_(link, start)
+            return NSAlertFirstButtonReturn + 1
+
+        with (
+            mock.patch.object(menubar.activity, "answer", answer),
+            mock.patch.object(menubar, "NSApplication"),
+            mock.patch.object(menubar, "NSWorkspace") as workspace,
+        ):
+            self.bar.choose_scanner(found)
+        opened = workspace.sharedWorkspace().openURL_.call_args.args[0]
+        self.assertTrue(str(opened.absoluteString()).endswith("?model=ix500"))
+
+    def test_the_only_scanner_a_search_finds_is_used_without_a_question(self):
+        from openscansnap import menubar
+
+        found = self.found("10.0.0.2")
+        with (
+            mock.patch.object(menubar, "ask") as asked,
+            mock.patch.object(menubar.scanner, "use") as use,
+        ):
+            self.bar.offer(found, "")
+        asked.assert_not_called()
+        use.assert_called_once_with(found[0])
+        self.watcher.reconnect.assert_called_once()
+
+    def test_no_search_starts_while_the_app_asks(self):
+        from openscansnap import menubar
+
+        enabled = []
+
+        def ask(*_args, **_kwargs):
+            enabled.append(self.bar.find_item.isEnabled())
+            return False
+
+        with mock.patch.object(menubar, "ask", ask):
+            self.bar.choose_scanner(self.found("10.0.0.2"))
+        self.assertEqual(enabled, [False])
+        self.assertTrue(self.bar.find_item.isEnabled())
+
+    def test_return_does_not_choose_a_scanner(self):
+        # the question can appear while the user types in another app
+        from AppKit import NSAlertFirstButtonReturn, NSTextField
+
+        from openscansnap import menubar
+
+        keys = []
+
+        def answer(panel):
+            keys.append([str(each.keyEquivalent()) for each in panel.buttons()])
+            return NSAlertFirstButtonReturn + 1
+
+        with (
+            mock.patch.object(menubar.activity, "answer", answer),
+            mock.patch.object(menubar, "NSApplication"),
+        ):
+            self.bar.choose_scanner(self.found("10.0.0.2"))
+            menubar.ask("Title", "Body", NSTextField.alloc().init(), "Save")
+        self.assertNotIn("\r", keys[0])
+        self.assertEqual(keys[1][0], "\r")
+
+    def test_the_scanner_the_user_picks_is_used(self):
+        from openscansnap import menubar
+
+        found = self.found("10.0.0.2", "10.0.0.3")
+
+        def pick_second(_title, _body, choices, _action, **_):
+            self.assertEqual(choices.numberOfItems(), 2)
+            choices.selectItemAtIndex_(1)
+            return True
+
+        with (
+            mock.patch.object(menubar.scanner, "this_hostid", return_value=1),
+            mock.patch.object(menubar.scanner, "use") as use,
+        ):
+            with mock.patch.object(menubar, "ask", return_value=False):
+                self.bar.offer(found, "")
+            use.assert_not_called()
+            self.watcher.reconnect.assert_not_called()
+            with mock.patch.object(menubar, "ask", side_effect=pick_second):
+                self.bar.offer(found, "")
+        use.assert_called_once_with(found[1])
+        self.watcher.reconnect.assert_called_once()
+
+    def test_find_scanner_is_in_the_menu_but_for_a_scanner_on_usb(self):
+        from AppKit import NSApplication
+
+        from openscansnap import menubar
+
+        for capable, via, hidden in (
+            (True, None, False),
+            (True, Via.WIFI, False),
+            (True, Via.USB, True),
+            (False, None, True),
+        ):
+            with (
+                self.subTest(capable=capable, via=via),
+                mock.patch.object(menubar.sane, "WIFI_CAPABLE", capable),
+            ):
+                self.bar.seen = None
+                self.watcher.snapshot = Snapshot(State.READY, via=via)
+                self.bar.refresh_(None)
+                self.assertEqual(self.bar.find_item.isHidden(), hidden)
+        item = self.bar.find_item
+        searched = threading.Event()
+        with mock.patch.object(self.bar, "search", searched.set):
+            NSApplication.sharedApplication().sendAction_to_from_(
+                item.action(), item.target(), item
+            )
+            self.assertTrue(searched.wait(5))
+        self.assertFalse(item.isEnabled())  # until the search ends
+
+    def test_a_scanner_that_cannot_be_saved_is_told(self):
+        from openscansnap import menubar
+
+        found = self.found("10.0.0.2")
+        with (
+            mock.patch.object(menubar.scanner, "this_hostid", return_value=1),
+            mock.patch.object(
+                menubar.scanner, "use", side_effect=sane.ScanError("read-only")
+            ),
+            mock.patch.object(menubar, "ask", return_value=True),
+            mock.patch.object(menubar, "alert") as alert,
+        ):
+            self.bar.offer(found, "")
+        self.assertIn("read-only", alert.call_args.args)
+        self.watcher.reconnect.assert_not_called()
+
+    def test_macos_tells_the_app_that_its_menu_opens(self):
+        menu = self.bar.item.menu()
+        self.path.write_text('version = 3\n[scan]\nmode = "photo"\n')
+        menu.delegate().menuNeedsUpdate_(menu)
+        self.assertTrue(self.on(self.bar.modes[ScanMode.PHOTO]))
+
+    def test_a_search_that_finds_nothing_says_so(self):
+        from openscansnap import menubar
+
+        with (
+            mock.patch.object(menubar, "alert") as alert,
+            mock.patch.object(menubar.scanner, "search", side_effect=OSError("no net")),
+            mock.patch.object(
+                menubar.AppHelper, "callAfter", side_effect=lambda f, *args: f(*args)
+            ),
+            self.assertLogs("openscansnap.menubar", "ERROR"),
+        ):
+            self.bar.search()
+        self.assertIn("no net", alert.call_args.args[1])
+        self.assertTrue(self.bar.find_item.isEnabled())
+
+    def test_opening_the_menu_shows_settings_changed_by_hand(self):
+        self.path.write_text('version = 3\n[scan]\nmode = "photo"\n')
+        self.bar.menuNeedsUpdate_(None)
+        self.assertTrue(self.on(self.bar.modes[ScanMode.PHOTO]))
+        self.path.write_text("not toml")
+        with self.assertLogs("openscansnap.menubar", "WARNING"):
+            self.bar.menuNeedsUpdate_(None)
+        self.assertTrue(self.on(self.bar.modes[ScanMode.PHOTO]))
+
+    def test_a_scan_is_forgotten_soon_after_its_pdf_is_deleted(self):
+        from openscansnap import menubar
+
+        with mock.patch.object(self.bar, "open_review"):
+            scan = self.saved("scan_1")
+        scan.pdf.unlink()
+        with (
+            mock.patch.object(menubar, "PRUNE_SECONDS", 0),
+            mock.patch.object(menubar.threading, "Thread") as thread,
+            mock.patch.object(
+                menubar.AppHelper, "callAfter", side_effect=lambda f, *args: f(*args)
+            ),
+        ):
+            self.watcher.snapshot = Snapshot(State.SCANNING, saved=scan.pdf)
+            self.bar.refresh_(None)
+            thread.assert_not_called()  # the next scan prunes
+            self.watcher.snapshot = Snapshot(State.READY, saved=scan.pdf)
+            self.bar.refresh_(None)
+            thread.call_args.kwargs["target"]()
+        self.assertFalse(scan.folder.exists())
+        self.assertFalse(self.bar.review_item.isEnabled())
+
+    def test_a_drive_that_does_not_answer_is_asked_once(self):
+        from openscansnap import menubar
+
+        with (
+            mock.patch.object(menubar, "PRUNE_SECONDS", 0),
+            mock.patch.object(menubar.threading, "Thread") as thread,
+        ):
+            thread.return_value.is_alive.return_value = True
+            for _ in range(3):
+                self.bar.prune_when_due(Snapshot(State.READY))
+        thread.return_value.start.assert_called_once()
+
+    def test_a_scans_folder_that_cannot_be_made_is_told(self):
+        from openscansnap import menubar
+
+        blocked = self.path.with_name("file")
+        blocked.write_text("")
+        self.config.save("out_dir", str(blocked / "scans"))
+        self.bar.settings = self.config.load()
+        with mock.patch.object(menubar, "alert") as alert:
+            self.bar.openFolder_(None)
+        alert.assert_called_once()
 
     def test_the_app_starts_though_the_review_store_cannot_be_cleared(self):
         from openscansnap import menubar

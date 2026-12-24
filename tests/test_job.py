@@ -1,8 +1,10 @@
 """A sheet's two sides together: cropping, show-through and turning upright,
 each only when the scan's options ask."""
 
+import errno
 import hashlib
 import math
+import os
 import shutil
 import tempfile
 import unittest
@@ -585,7 +587,9 @@ class FinishKeepTest(unittest.TestCase):
     def test_a_batch_stopped_partway_is_saved_kept_and_told_saved(self):
         keep = mock.Mock()
         stopped = sane.ScanStopped("Paper jam", [])
-        with self.assertRaisesRegex(job.PdfSaved, "Paper jam; saved the sides") as told:
+        with self.assertRaisesRegex(
+            job.PdfSaved, "Paper jam. The sides scanned before that are saved"
+        ) as told:
             self.finish(keep, stopped)
         self.assertEqual(told.exception.path.read_bytes(), b"%PDF")
         keep.assert_called_once()
@@ -650,6 +654,129 @@ class FinishKeepTest(unittest.TestCase):
         self.addCleanup(self.out.chmod, 0o700)
         told = self.failed_finish(lambda path: self.out.chmod(0o500))
         self.assertIn("disk full", told)
+
+    def sides(self):
+        """A folder with two scanned sides, and what they hold."""
+        folder = self.tmp / "scanned"
+        folder.mkdir()
+        content = {"page0001.tif": b"front" * 100, "page0002.tif": b"back" * 100}
+        for name, data in content.items():
+            (folder / name).write_bytes(data)
+        return folder, content
+
+    def held(self, folder):
+        return {path.name: path.read_bytes() for path in folder.iterdir()}
+
+    def test_sides_are_moved_to_the_scans_folder(self):
+        sides_dir, content = self.sides()
+        kept = job.keep_sides(sides_dir, self.out, "scan")
+        self.assertEqual((kept.parent, self.held(kept)), (self.out, content))
+        self.assertFalse(sides_dir.exists())
+
+    def test_sides_are_moved_though_the_disk_is_full(self):
+        """On one volume a move needs no room for a second copy."""
+        sides_dir, content = self.sides()
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with mock.patch.object(shutil, "copyfile", side_effect=full):
+            kept = job.keep_sides(sides_dir, self.out, "scan")
+        self.assertEqual((kept.parent, self.held(kept)), (self.out, content))
+
+    def on_another_volume(self):
+        return mock.patch.object(
+            os, "rename", side_effect=OSError(errno.EXDEV, "Cross-device link")
+        )
+
+    def test_sides_are_copied_to_another_volume(self):
+        sides_dir, content = self.sides()
+        with self.on_another_volume():
+            kept = job.keep_sides(sides_dir, self.out, "scan")
+        self.assertEqual((kept.parent, self.held(kept)), (self.out, content))
+        self.assertFalse(sides_dir.exists())
+
+    def test_a_disk_that_fills_up_leaves_every_side_whole(self):
+        sides_dir, content = self.sides()
+        copy = shutil.copyfile
+
+        def fills_up(source, target, **options):
+            if Path(source).name == "page0002.tif":
+                Path(target).write_bytes(b"cut")
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return copy(source, target, **options)
+
+        with (
+            self.on_another_volume(),
+            mock.patch.object(shutil, "copyfile", fills_up),
+        ):
+            kept = job.keep_sides(sides_dir, self.out, "scan")
+        self.assertEqual((kept, self.held(kept)), (sides_dir, content))
+        self.assertEqual(list(self.out.iterdir()), [])
+
+    def raw_scan(self, keep_raw):
+        """A scan of one side that keeps its raw sides in keep_raw."""
+
+        def scanned(folder, target):
+            (folder / "page0001.tif").write_bytes(b"side")
+            return [folder / "page0001.tif"]
+
+        with (
+            mock.patch.object(sane, "scan", side_effect=scanned),
+            mock.patch.object(pages, "missing_languages", return_value=[]),
+        ):
+            batch = job.scan(self.options, sane.Target("fake", IX500), keep_raw)
+        self.addCleanup(shutil.rmtree, batch.sides_dir)
+        return batch
+
+    def test_raw_sides_that_cannot_be_kept_do_not_stop_the_scan(self):
+        in_the_way = self.tmp / "raw"
+        in_the_way.write_text("a file")
+        with self.assertLogs("openscansnap.job", "WARNING"):
+            batch = self.raw_scan(in_the_way)
+        self.assertEqual(batch.sides[0].read_bytes(), b"side")
+
+    def test_a_raw_copy_that_fails_leaves_its_space_to_the_pdf(self):
+        raw = self.tmp / "raw"
+
+        def fills_up(_source, target):
+            Path(target).write_bytes(b"cut")
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        with (
+            mock.patch.object(shutil, "copy2", fills_up),
+            self.assertLogs("openscansnap.job", "WARNING"),
+        ):
+            self.raw_scan(raw)
+        self.assertEqual(list(raw.iterdir()), [])
+
+    def test_an_old_raw_scan_that_stays_does_not_stop_the_next(self):
+        raw = self.tmp / "raw"
+        for n in range(job.RAW_SCANS_KEPT):
+            (raw / f"scan_2026-01-01_{n:06d}").mkdir(parents=True)
+        remove = shutil.rmtree
+
+        def stays(folder, **options):
+            if Path(folder).parent == raw:
+                raise OSError("not permitted")
+            remove(folder, **options)
+
+        with (
+            mock.patch.object(shutil, "rmtree", stays),
+            self.assertLogs("openscansnap.job", "WARNING"),
+        ):
+            batch = self.raw_scan(raw)
+        self.assertEqual((raw / batch.stem / "page0001.tif").read_bytes(), b"side")
+
+    def test_raw_sides_of_the_last_scans_are_kept(self):
+        raw = self.tmp / "logs" / "raw"
+        names = [f"scan_2026-01-01_{n:06d}" for n in range(22)]
+        for name in [*names, "mine"]:
+            (raw / name).mkdir(parents=True)
+        batch = self.raw_scan(raw)
+        kept = {folder.name for folder in raw.iterdir()} - {"mine"}
+        self.assertEqual(kept, {*names[3:], batch.stem})
+        self.assertEqual(len(kept), 20)  # as README.md says
+        self.assertTrue((raw / "mine").exists())
+        self.assertEqual((raw / batch.stem / "page0001.tif").read_bytes(), b"side")
+        self.assertEqual(raw.stat().st_mode & 0o777, 0o700)
 
     def test_any_keep_failure_leaves_the_pdf(self):
         for error in (OSError("disk full"), ValueError("bad"), MemoryError()):

@@ -8,6 +8,7 @@ import ctypes
 import importlib
 import math
 import pkgutil
+import shutil
 import sys
 import tempfile
 from dataclasses import replace
@@ -42,12 +43,26 @@ def load_everything() -> None:
         updates.load()
 
 
+def check_tesseract() -> None:
+    """In the app, its own Tesseract must run, with its own data: another one,
+    installed on this Mac, would hide that they are missing."""
+    own = bundle.TESSERACT / "bin" / pages.TESSERACT
+    if shutil.which(pages.TESSERACT) != str(own):
+        raise RuntimeError(f"{own} is missing or cannot run")
+    for name in (LANGUAGE, pages.ORIENTATION_DATA):
+        data = bundle.TESSERACT / "share" / "tessdata" / f"{name}.traineddata"
+        if not data.is_file():
+            raise RuntimeError(f"{data} is missing")
+
+
 def run() -> None:
     """Raise if a letter-size page of English text is not detected as
     English, or does not come out as a black and white PDF page whose text
     layer holds the text."""
     load_everything()
     bundle.use_bundled_tools()
+    if bundle.FROZEN:
+        check_tesseract()
     image = Image.new("RGB", LETTER, (250, 250, 250))
     draw = ImageDraw.Draw(image)
     font = ImageFont.load_default(size=FONT_PIXELS)

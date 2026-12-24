@@ -121,7 +121,8 @@ def page(text: str) -> Image.Image:
 @unittest.skipUnless(importlib.util.find_spec("AppKit"), "needs macOS")
 @unittest.skipUnless(shutil.which(pages.TESSERACT), "needs Tesseract")
 @unittest.skipUnless(
-    bundled_tessdata(), "needs the build's language data (scripts/build-macos.sh)"
+    bundled_tessdata(),
+    "needs the build's language data (packaging/macos/fetch-languages.sh build/cache)",
 )
 class AllLanguagesTest(unittest.TestCase):
     def setUp(self):

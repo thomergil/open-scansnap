@@ -128,7 +128,8 @@ def save(name: str, value, path: Path | None = None) -> None:
     user's file (path, PATH by default, read when called), keeping the others
     there. The file is rewritten without its comments, in FORMAT. A later
     version's file is refused, left as it is: this version's values may not
-    be that version's, and it reads its own format strictly."""
+    be that version's, and it reads its own format strictly. A link (a
+    dotfile manager's) stays, and the file it leads to is rewritten."""
     path = path or PATH
     with _LOCK:
         read = _read(path)
@@ -140,7 +141,7 @@ def save(name: str, value, path: Path | None = None) -> None:
         _set(read.user, name, value)
         _settings(_merged(read.user, path), path)  # refuse what load() rejects
         path.parent.mkdir(parents=True, exist_ok=True)
-        _write(path, read.user)
+        _write(path.resolve() if path.is_symlink() else path, read.user)
     log.info("setting %s saved: %r", name, value)
 
 

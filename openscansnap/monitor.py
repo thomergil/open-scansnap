@@ -20,7 +20,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Protocol, TypeVar
 
-from . import config, firmware, job, logs, sane, saneapi, scanner
+from . import APP_NAME, config, discovery, firmware, job, logs, sane, saneapi, scanner
 
 log = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -46,6 +46,7 @@ HEX_DIGITS = frozenset(string.hexdigits)
 
 class State(StrEnum):
     NOT_SET_UP = "not set up"  # no scanner configured, and none found
+    NOT_CONFIRMED = "not confirmed"  # found, but the user must say it is theirs
     BAD_CONFIGURATION = "bad configuration"  # the configuration cannot be used
     UNUSABLE = "unusable"  # anything else that keeps the scanner from use
     OFFLINE = "offline"  # off, asleep or out of reach
@@ -69,12 +70,13 @@ class Snapshot:
     message: str = ""  # the last scan's result, or why the scanner is unusable
     paper_loads: int = 0  # times paper was put in the feeder
     making: int = 0  # PDFs being made or waiting to be
-    failure: str = ""  # why a PDF could not be made; kept until the next scan
+    failure: str = ""  # why a scan or a PDF failed; kept until the next scan
     progress: tuple[int, int] | None = None  # (step, total) of current PDF
     saved: Path | None = None  # the PDF made last
     via: Via | None = None  # how the scanner is connected; None: it is not
     wifi: "Wifi | None" = None  # the scanner's Wi-Fi settings, read over USB
     identity: "Identity | None" = None  # the scanner's model and firmware
+    found: tuple[discovery.Found, ...] = ()  # NOT_CONFIRMED: which the user may choose
 
 
 class Device(Protocol):
@@ -126,8 +128,13 @@ class Connector:
             raise sane.ScanError("Connect the scanner by USB and turn it on")
         if configured is None:
             configured = scanner.set_up(replacing=False)
-        elif configured.mac is None:  # set up by address: learn it, to follow it
-            configured = scanner.learn_mac(configured)
+        elif configured.mac is None:
+            learned = scanner.learn_mac(configured)
+            if learned is None:
+                raise saneapi.SaneError(
+                    saneapi.IO_ERROR, f"No scanner answers at {configured.host}"
+                )
+            configured = learned
         try:
             return self._started(configured).open(sane.device(configured))
         except saneapi.SaneError as e:
@@ -234,9 +241,14 @@ NOT_PRINTABLE = (
 
 def networks(device: Device) -> list[Network]:
     """The Wi-Fi networks the scanner, on USB, sees: strongest first, each
-    once (one name can be several networks, secured differently)."""
+    once (one name can be several networks, secured differently). Raises
+    sane.ScanError when the scanner's Wi-Fi is switched off."""
+    try:
+        lines = device.read_text(WIFI_NETWORKS).split(LINE_SEPARATOR)
+    except saneapi.SaneError as e:
+        raise wifi_off(e) or e from e
     found: dict[tuple[str, str, str], Network] = {}
-    for line in device.read_text(WIFI_NETWORKS).split(LINE_SEPARATOR):
+    for line in lines:
         fields = line.split(FIELD_SEPARATOR, 3)
         if len(fields) != 4 or not fields[3] or not fields[2].lstrip("-").isdigit():
             continue
@@ -246,6 +258,17 @@ def networks(device: Device) -> list[Network]:
         if key not in found or found[key].signal < network.signal:
             found[key] = network
     return sorted(found.values(), key=lambda network: -network.signal)
+
+
+def wifi_off(error: saneapi.SaneError) -> sane.ScanError | None:
+    """What to tell when the scanner, on USB, refused a Wi-Fi command as busy:
+    it does so while its Wi-Fi switch is off. None for another error."""
+    if error.status != saneapi.DEVICE_BUSY:
+        return None
+    return sane.ScanError(
+        "The scanner's Wi-Fi is off. Turn on the Wi-Fi switch on its back, then "
+        "choose Scan networks"
+    )
 
 
 def passphrase_problem(network: Network, password: str) -> str | None:
@@ -296,12 +319,15 @@ def set_up_wifi(
             "Choose Scan networks, then join again"
         )
     hostid = this_hostid()
-    device.write_text(
-        WIFI_JOIN,
-        FIELD_SEPARATOR.join(
-            (network.security, network.encryption, network.ssid, password)
-        ),
-    )
+    try:
+        device.write_text(
+            WIFI_JOIN,
+            FIELD_SEPARATOR.join(
+                (network.security, network.encryption, network.ssid, password)
+            ),
+        )
+    except saneapi.SaneError as e:
+        raise wifi_off(e) or e from e
     log.info("the scanner is joining a Wi-Fi network")  # neither name nor password
     if not wifi.allowed_here:
         allow_here(device, hostid)
@@ -382,6 +408,7 @@ def error_state(error: sane.ScanError) -> State:
 
 
 ERROR_STATE = {
+    sane.NotConfirmed: State.NOT_CONFIRMED,  # before its base class
     sane.NotSetUp: State.NOT_SET_UP,
     sane.BadConfiguration: State.BAD_CONFIGURATION,
     sane.Refused: State.REFUSED,
@@ -398,6 +425,18 @@ def connection_error(error: saneapi.SaneError) -> sane.ScanError | None:
     if error.status == saneapi.ACCESS_DENIED:
         return sane.Refused(sane.REFUSED_MESSAGE)
     return None
+
+
+# What to do in the app about a scan that could not start
+SCAN_REMEDIES = {
+    sane.MissingLanguages: "Choose another text language in the Processing menu",
+    sane.MissingTesseract: f"Install {APP_NAME} again",
+}
+
+
+def scan_failure(error: sane.ScanError) -> str:
+    remedy = SCAN_REMEDIES.get(type(error))
+    return f"{error}. {remedy}" if remedy else str(error)
 
 
 # The detail when watching the scanner failed unexpectedly (a bug)
@@ -435,6 +474,7 @@ class Monitor:
         self._snapshot = Snapshot()
         self._wake = threading.Event()  # cut a wait short
         self._requested = threading.Event()
+        self._reconnect = threading.Event()
         self._jobs: queue.Queue[tuple[Callable[[Device], object], Future]] = (
             queue.Queue()
         )
@@ -451,7 +491,13 @@ class Monitor:
         self._maker.start()
 
     def request_scan(self) -> None:
+        """Scan the sheets in the feeder; nothing when a scan is under way."""
         self._requested.set()
+        self._wake.set()
+
+    def reconnect(self) -> None:
+        """Connect anew, to the scanner now configured."""
+        self._reconnect.set()
         self._wake.set()
 
     def run_on_scanner(self, task: Callable[[Device], T]) -> Future[T]:
@@ -515,8 +561,14 @@ class Monitor:
     def _turn(self) -> None:
         """One round: scan when asked; else connect when not connected, run
         the jobs, and read the sensors."""
-        if self._requested.is_set():
-            self._requested.clear()
+        if self._reconnect.is_set():
+            self._reconnect.clear()
+            self._requested.clear()  # asked of the scanner before
+            self._release()
+            self._target = None  # never scan with the scanner before
+            self._disconnected(State.OFFLINE, "")
+            self._why = "to the scanner chosen"
+        if self._requested.is_set() and self._target is not None:
             self._release()
             self._why = "after the scan"
             self._run_scan()
@@ -529,12 +581,15 @@ class Monitor:
                 self._disconnected(error_state(error) if error else State.OFFLINE, "")
                 log.debug("scanner not available: %s", e)
                 self._why = "once it answered"
+                self._drop_request()
                 self._run_jobs()  # they fail: not connected
                 self._wait(self._retry)
                 return
             except sane.ScanError as e:
-                self._disconnected(error_state(e), str(e))
+                found = e.found if isinstance(e, sane.NotConfirmed) else ()
+                self._disconnected(error_state(e), str(e), found)
                 self._why = "once it answered"
+                self._drop_request()
                 self._run_jobs()
                 self._wait(self._retry)
                 return
@@ -548,6 +603,7 @@ class Monitor:
                 via=via,
                 wifi=wifi_of(self._device) if via == Via.USB else None,
                 identity=identity_of(self._device),
+                found=(),
             )
         self._run_jobs()
         try:
@@ -562,6 +618,12 @@ class Monitor:
         self._last = values
         self._wait(self._poll)
 
+    def _drop_request(self) -> None:
+        """Forget a scan asked for while there was no scanner to scan with. One
+        asked of the scanner in use is made, or its failure told."""
+        if self._target is None:
+            self._requested.clear()
+
     def _release(self) -> None:
         """Close the scanner, when open."""
         device, self._device, self._last = self._device, None, None
@@ -569,8 +631,17 @@ class Monitor:
             device.close()
             log.debug("scanner closed")
 
-    def _disconnected(self, state: State, message: str) -> None:
-        self._set(state=state, message=message, via=None, wifi=None, identity=None)
+    def _disconnected(
+        self, state: State, message: str, found: tuple[discovery.Found, ...] = ()
+    ) -> None:
+        self._set(
+            state=state,
+            message=message,
+            via=None,
+            wifi=None,
+            identity=None,
+            found=found,
+        )
 
     def _run_jobs(self) -> None:
         device = self._device
@@ -609,16 +680,23 @@ class Monitor:
         self._set(state=State.SCANNING, message="", failure="")
         try:
             make_pdf = self._scan(self._target)
-        except sane.ScanError as e:
+        except sane.NoPaper as e:
             self._set(state=State.READY, message=str(e))
+        except sane.ScanError as e:
+            log.warning("scan failed: %s", e)
+            told = scan_failure(e)
+            self._set(state=State.READY, message=told, failure=told)
         except Exception as e:  # shown, not lost with the thread
             log.exception("scan failed")
-            self._set(state=State.READY, message=f"Scanning failed: {e}")
+            told = f"Scanning failed: {e}"
+            self._set(state=State.READY, message=told, failure=told)
         else:
             # its PDF counted before the scanning stops: no snapshot between
             # shows the app idle (the menu would offer the scan it replaces)
             self.queue_pdf(make_pdf)
             self._set(state=State.READY)  # until the next reading says otherwise
+        finally:
+            self._requested.clear()  # with those made during the scan: a double click
 
     def _progress(self, step: int, steps: int) -> None:
         self._set(progress=(step, steps))

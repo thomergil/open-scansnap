@@ -1,5 +1,5 @@
 # Tesseract's language data in the app, and osd for page direction, from tesseract-ocr/tessdata_fast
-# (Apache-2.0) at this commit; scripts/build-macos.sh downloads each file and
+# (Apache-2.0) at this commit; packaging/macos/package.sh downloads each file and
 # checks it against its SHA-256 here. Lines: SHA-256, two spaces, file name.
 # commit 87416418657359cb625c412a48b6e1d6d41c29bd
 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  LICENSE

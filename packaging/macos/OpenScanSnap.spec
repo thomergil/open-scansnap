@@ -1,5 +1,5 @@
-# PyInstaller spec for Open ScanSnap.app; built by scripts/build-macos.sh,
-# which sets ICON, LICENSES and TESSERACT_PREFIX.
+# PyInstaller spec for Open ScanSnap.app; run by package.sh, which sets ICON,
+# LANGUAGE_DIR, LICENSES, MACOS and TESSERACT_PREFIX.
 import os
 import sys
 
@@ -10,16 +10,11 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, SPECPATH)
 import languagelist  # noqa: E402
 from licenses import BUILD_TOOLS, REPLACEABLE_MODULES  # noqa: E402
+from check_release import UPDATE_FEED, UPDATE_PUBLIC_KEY  # noqa: E402
 from openscansnap import APP_NAME, BUNDLE_ID, __version__, bundle  # noqa: E402
 
-MIN_MACOS = "13.0"  # SMAppService, for opening at login
 DEVELOPMENT_REGION = "en"
 LOCAL_NETWORK_USAGE = f"{APP_NAME} talks to your ScanSnap scanner over the local network."
-# Sparkle updates: the feed is the appcast of the newest GitHub release; the
-# key's private half is in the release signer's login Keychain, account
-# "open-scansnap" (Sparkle's generate_keys --account open-scansnap).
-UPDATE_FEED = "https://github.com/thomergil/open-scansnap/releases/latest/download/appcast.xml"
-UPDATE_PUBLIC_KEY = "NfcKGFO/rbE7NQkQpTA1ADi/wZsgp9M2Vlnqa8NlaUA="
 TESSDATA = os.path.join(os.environ["TESSERACT_PREFIX"], "share", "tessdata")
 # the files of packaging/macos/languages.txt, checked by the build
 LANGUAGE_DIR = os.environ["LANGUAGE_DIR"]
@@ -38,7 +33,7 @@ datas = [
     (os.path.join(TESSDATA, "configs"), "tesseract/share/tessdata/configs"),
     (os.path.join(TESSDATA, "tessconfigs"), "tesseract/share/tessdata/tessconfigs"),
     (os.path.join(TESSDATA, "pdf.ttf"), "tesseract/share/tessdata"),
-    # the languages listed, which build-macos.sh checked; LANGUAGE_DIR, its
+    # the languages listed, which package.sh checked; LANGUAGE_DIR, its
     # download cache, can hold more
     *[
         (os.path.join(LANGUAGE_DIR, name), "tesseract/share/tessdata")
@@ -98,12 +93,16 @@ app = BUNDLE(
         "CFBundleShortVersionString": __version__,
         "CFBundleVersion": __version__,
         "LSUIElement": True,  # menu bar only, no Dock icon
-        "LSMinimumSystemVersion": MIN_MACOS,
+        "LSMinimumSystemVersion": os.environ["MACOS"],
         "NSLocalNetworkUsageDescription": LOCAL_NETWORK_USAGE,
         "NSHumanReadableCopyright": "MIT License",
         "SUFeedURL": UPDATE_FEED,
         "SUPublicEDKey": UPDATE_PUBLIC_KEY,
         "SUEnableAutomaticChecks": True,
+        # Accept only a feed signed with the key. SURequireSignedFeed needs
+        # SUVerifyUpdateBeforeExtraction: without it the updater does not start
+        "SURequireSignedFeed": True,
+        "SUVerifyUpdateBeforeExtraction": True,
     },
 )
 

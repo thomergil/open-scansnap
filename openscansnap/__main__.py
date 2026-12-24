@@ -1,6 +1,6 @@
 """Command line: set up the scanner once, then scan to a PDF. The app sets
-the scanner up by itself; setup is for the command line alone, or for a
-scanner the search does not find.
+the scanner up by itself; setup is for the command line alone, or, with --host,
+for a scanner of your choice.
 
 python -m openscansnap setup [--host IP] [--hostid N] [--password]
 python -m openscansnap scan [--out-dir DIR] [--mode MODE] [--quality QUALITY]
@@ -96,7 +96,11 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
 
     s = commands.add_parser("setup", help="configure SANE for the Wi-Fi scanner")
-    s.add_argument("--host", help="scanner IP address (default: found on the network)")
+    s.add_argument(
+        "--host",
+        help="scanner IP address (default: that of the only scanner on the "
+        "network, or of the one that is set up with this Mac)",
+    )
     s.add_argument(
         "--hostid",
         help="HostID the scanner was paired with (default: this Mac's, as "
@@ -153,8 +157,12 @@ def main() -> None:
 REMEDIES = {
     sane.NotFound: "Turn the scanner on and check that it is on this Mac's "
     "network, or run: python -m openscansnap setup --host <its IP address>",
+    sane.NotConfirmed: "To use yours, run: python -m openscansnap setup "
+    "--host <its IP address>",
     sane.NotSetUp: "Run: python -m openscansnap setup",
     sane.Refused: "If its password was changed, run: python -m openscansnap setup --password",
+    sane.MissingTesseract: "Run: brew install tesseract tesseract-lang",
+    sane.MissingLanguages: "Run: brew install tesseract-lang",
     sane.BadConfiguration: "Delete the file, or run: python -m openscansnap setup",
 }
 

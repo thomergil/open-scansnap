@@ -1,5 +1,5 @@
 """Where the programs open-scansnap runs are: in this checkout, or inside
-the macOS app that scripts/build-macos.sh makes.
+the macOS app that packaging/macos/package.sh makes.
 
 The app carries SANE (sane-prefix/, as built from sane-backends/) and
 Tesseract (tesseract/, its libraries with the app's others) beside the
@@ -16,7 +16,7 @@ from pathlib import Path
 FROZEN = getattr(sys, "frozen", False)
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parent.parent
 HOMEBREW = Path("/opt/homebrew/opt")
-# A checkout without its own SANE build (sane-backends/ is not published)
+# A checkout without its own SANE build (docs/DEVELOPMENT.md)
 # uses Homebrew's sane-backends. Its fujitsu backend supports ScanSnaps on
 # USB but not Wi-Fi.
 HOMEBREW_SANE = HOMEBREW / "sane-backends"
@@ -57,7 +57,13 @@ def leptonica() -> Path | None:
 
 
 def wifi_capable() -> bool:
-    """Only the patched Fujitsu backend exports the Wi-Fi transport."""
+    return not wifi_problem()
+
+
+def wifi_problem() -> str:
+    """Why SANE cannot scan over Wi-Fi, for the log: its backend does not load,
+    or is stock SANE's. Only the patched backend exports the Wi-Fi transport.
+    "" when it can."""
     name = (
         "libsane-fujitsu.1.so" if sys.platform == "darwin" else "libsane-fujitsu.so.1"
     )
@@ -66,11 +72,12 @@ def wifi_capable() -> bool:
     try:
         handle = _ctypes.dlopen(str(SANE_BACKENDS / name))
         try:
-            return bool(_ctypes.dlsym(handle, "sanei_fujitsu_vens_open"))
+            _ctypes.dlsym(handle, "sanei_fujitsu_vens_open")
         finally:
             _ctypes.dlclose(handle)
-    except OSError:
-        return False
+    except OSError as e:
+        return str(e)
+    return ""
 
 
 def sane_environment(config_dir: Path) -> dict[str, str]:

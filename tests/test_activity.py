@@ -3,6 +3,8 @@
 import unittest
 
 from AppKit import (
+    NSAlert,
+    NSAlertFirstButtonReturn,
     NSBackingStoreBuffered,
     NSClickGestureRecognizer,
     NSMakeRect,
@@ -15,6 +17,24 @@ from AppKit import (
 )
 
 from openscansnap import activity
+
+
+class Answered(NSAlert):
+    """An alert answered at once, without being shown."""
+
+    def runModal(self):
+        self.kept_the_app = self.window().preventsApplicationTerminationWhenModal()
+        return NSAlertFirstButtonReturn
+
+
+class AnswerTest(unittest.TestCase):
+    def test_the_app_can_quit_while_it_asks(self):
+        alert = Answered.alloc().init()
+        for title in ("OK", "Cancel"):
+            alert.addButtonWithTitle_(title)
+        with self.assertLogs("openscansnap.user", "INFO"):
+            self.assertEqual(activity.answer(alert), NSAlertFirstButtonReturn)
+        self.assertFalse(alert.kept_the_app)
 
 
 class DescribedTest(unittest.TestCase):

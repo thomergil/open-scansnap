@@ -1,20 +1,22 @@
 """Fail if the app has something it should not (a library twice, one that
 nothing loads, the name of a folder of the build Mac, a Python package that only
-builds the app, more megabytes than expected) or lacks a license: that of a
-Python package, or a notice in the source of its Python code. Run it with the
-Python that built the app: the source is read from that Python's folders.
-Python code is compressed in the app's program and not searched for folders.
+builds the app, readline, more megabytes than expected), if a native file needs
+a newer macOS than the app says, if SANE's backend lacks a library that finds
+scanners, if a user cannot replace an LGPL module, or if a license is missing:
+that of a Python package, or a notice in the source of its Python code. Run it
+with the Python that built the app: the source is read from that Python's
+folders. Python code is compressed in the app's program and not searched for
+folders.
 
-    python check_app.py APP [--runs-on VERSION] [--image DMG]
+    python check_app.py APP [--image DMG]
 
---runs-on: the oldest macOS every native file must support, such as 13.0.
-Without it this is not checked: Homebrew's libraries need the build Mac's macOS.
 --image: the disk image of the app, whose size is checked too.
 """
 
 import argparse
 import hashlib
 import platform
+import plistlib
 import re
 import sys
 from collections import defaultdict
@@ -23,7 +25,7 @@ from pathlib import Path
 
 import nativefiles
 import source_notices
-from licenses import BUILD_TOOLS, LICENSES
+from licenses import BUILD_TOOLS, LICENSES, REPLACEABLE_MODULES
 from packaging.utils import canonicalize_name
 from slim_app import OPENED
 
@@ -39,7 +41,14 @@ LEFTOVERS = re.compile(
 )
 
 
-def problems(app: Path, runs_on: tuple[int, int] | None = None) -> list[str]:
+# GPL-3.0, for a prompt that the app does not have
+READLINE = re.compile(r"^(lib)?readline\b")
+# SANE's backend, and what it finds scanners with: on Wi-Fi and on USB
+BACKEND = "libsane-fujitsu.1.so"
+BACKEND_LOADS = ("libjpeg", "libusb")
+
+
+def problems(app: Path) -> list[str]:
     found = []
     natives = nativefiles.find(app)
     if not natives:
@@ -55,13 +64,16 @@ def problems(app: Path, runs_on: tuple[int, int] | None = None) -> list[str]:
         f"nothing loads {names[native.path]}"
         for native in nativefiles.unused(app, natives, OPENED)
     ]
+    runs_on = oldest_macos(app)
     for native in natives:
         name = names[native.path]
+        if READLINE.match(native.path.name):
+            found.append(f"{name} is under the GPL")
         if native.architectures != (platform.machine(),):
             found.append(f"{name} is for {', '.join(native.architectures)}")
-        if runs_on and native.macos == (0, 0):
+        if native.macos == (0, 0):
             found.append(f"{name} does not say which macOS it needs")
-        elif runs_on and native.macos > runs_on:
+        elif native.macos > runs_on:
             found.append(f"{name} needs macOS {'.'.join(map(str, native.macos))}")
         for load in native.loads:
             if not load.startswith(nativefiles.MACOS):
@@ -105,6 +117,41 @@ def problems(app: Path, runs_on: tuple[int, int] | None = None) -> list[str]:
             if private in data
         ]
     found += [f"the same file {len(v)} times: {v}" for v in contents.values() if v[1:]]
+    return found
+
+
+def oldest_macos(app: Path) -> tuple[int, int]:
+    """The macOS that the app says it needs, such as (13, 0)."""
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    major, _, minor = info["LSMinimumSystemVersion"].partition(".")
+    return int(major), int(minor or 0)
+
+
+def missing_scanner_libraries(app: Path) -> list[str]:
+    """Configured without one of these libraries, SANE builds a backend that
+    works but finds no scanner on Wi-Fi or on USB."""
+    backends = [n for n in nativefiles.find(app) if n.path.name == BACKEND]
+    if not backends:
+        return [f"no {BACKEND}"]
+    names = [Path(load).name for native in backends for load in native.loads]
+    return [
+        f"{BACKEND} does not load {library}"
+        for library in BACKEND_LOADS
+        if not any(name.startswith(library) for name in names)
+    ]
+
+
+def not_replaceable(app: Path) -> list[str]:
+    """The LGPL modules that a user cannot replace: each must be a plain file,
+    and no module of it in the archive of Python code."""
+    archived = source_notices.modules(app)
+    found = []
+    for module in REPLACEABLE_MODULES:
+        path = app / "Contents/Resources" / Path(*module.split("."))
+        if not (path.with_suffix(".py").is_file() or (path / "__init__.py").is_file()):
+            found.append(f"{module} is not a plain file in the app")
+        if any(f"{name}.".startswith(f"{module}.") for name in archived):
+            found.append(f"{module} is in the archive, where no user can replace it")
     return found
 
 
@@ -155,19 +202,14 @@ def too_large(app: Path, image: Path | None = None) -> list[str]:
     return found
 
 
-def version(text: str) -> tuple[int, int]:
-    major, _, minor = text.partition(".")
-    return int(major), int(minor or 0)
-
-
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("app", type=Path)
-    parser.add_argument("--runs-on", type=version)
     parser.add_argument("--image", type=Path)
     args = parser.parse_args()
     app = args.app.resolve()
-    found = problems(app, args.runs_on) + unlicensed(app, python_modules(app))
+    found = problems(app) + missing_scanner_libraries(app) + not_replaceable(app)
+    found += unlicensed(app, python_modules(app))
     found += source_notices.missing(app, source_notices.in_app(app))
     found += too_large(app, args.image)
     if found:

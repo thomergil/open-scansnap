@@ -176,6 +176,13 @@ class FindTest(unittest.TestCase):
             )
             self.assertEqual(set(FakeSocket.sent), {LOOPBACK[0][1]})
 
+    def test_the_scanner_at_an_address_is_asked_alone(self):
+        self.assertIsNone(discovery.ask(fake_ix500.HOST, 2, 0.1))  # nothing there
+        with fake_ix500.FakeIX500(fake_ix500.Scanner(hostid=HOSTID)):
+            found = discovery.ask(fake_ix500.HOST)
+        self.assertEqual((found.host, found.hostid), (fake_ix500.HOST, HOSTID))
+        self.assertEqual(found.mac, fake_ix500.MAC.hex(":"))
+
     def fake_socket(self):
         return mock.patch.object(discovery.socket, "socket", FakeSocket)
 

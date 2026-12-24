@@ -442,14 +442,14 @@ def turned(image: Image.Image, turn: int) -> Image.Image:
 
 def missing_languages(languages: list[str]) -> list[str]:
     """The Tesseract data this module needs for languages but that is not
-    installed; all of it when Tesseract itself is missing."""
+    installed. Raises sane.MissingTesseract when Tesseract does not run."""
     installed = set(installed_languages())
     return [name for name in [*languages, ORIENTATION_DATA] if name not in installed]
 
 
 def installed_languages() -> list[str]:
-    """Tesseract's installed data: languages, and the orientation data;
-    none when Tesseract itself is missing."""
+    """Tesseract's installed data: languages, and the orientation data.
+    Raises sane.MissingTesseract when Tesseract does not run."""
     try:
         listing = subprocess.run(
             [TESSERACT, "--list-langs"],
@@ -458,8 +458,10 @@ def installed_languages() -> list[str]:
             check=True,
             process_group=0,
         )
-    except (OSError, subprocess.CalledProcessError):
-        return []
+    except (OSError, subprocess.CalledProcessError) as e:
+        said = (getattr(e, "stderr", None) or "").strip()
+        log.error("cannot run Tesseract: %s %s", e, said)
+        raise sane.MissingTesseract("Text recognition (Tesseract) does not run") from e
     return [
         line.strip() for line in listing.stdout.splitlines()[1:]
     ]  # after the header

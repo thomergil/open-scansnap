@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from openscansnap import monitor, sane, saneapi, scanner
+from openscansnap import discovery, monitor, sane, saneapi, scanner
 from openscansnap.monitor import Monitor, State, Via
 
 NO_PAPER = {monitor.SCAN_BUTTON: 0, monitor.PAPER: 0}
@@ -421,13 +421,158 @@ class MonitorTest(unittest.TestCase):
         self.assertEqual(harness.scans, [])
 
     def test_request_scans_and_reports_failures(self):
-        harness = Harness(
-            [PAPER], scan_result=sane.ScanError("No paper in the scanner")
-        )
+        harness = Harness([PAPER], scan_result=sane.NoPaper("No paper in the scanner"))
         watcher = self.watch(harness)
         self.wait_for(watcher, lambda s: s.state == State.PAPER)
         watcher.request_scan()
-        self.wait_for(watcher, lambda s: s.message == "No paper in the scanner")
+        done = self.wait_for(watcher, lambda s: s.message == "No paper in the scanner")
+        self.assertEqual(done.failure, "")  # nothing went wrong
+
+    def test_a_scan_that_fails_stays_told(self):
+        """Also when the PDF of the scan before is still being made."""
+        harness = Harness([PAPER], pdf_result=Path("first.pdf"))
+        harness.pdf_gate.clear()
+        watcher = self.watch(harness)
+        self.wait_for(watcher, lambda s: s.state == State.PAPER)
+        watcher.request_scan()
+        self.wait_for(watcher, lambda s: s.making == 1 and s.state == State.PAPER)
+        for error, told in (
+            (sane.ScanError("Paper jam"), "Paper jam"),
+            (sane.MissingLanguages("Missing: nld"), "Processing menu"),
+        ):
+            harness.scan_result = error
+            with self.assertLogs("openscansnap.monitor", "WARNING"):
+                watcher.request_scan()
+                self.wait_for(watcher, lambda s, told=told: told in s.failure)
+            self.wait_for(watcher, lambda s: s.state == State.PAPER)
+        harness.pdf_gate.set()
+        done = self.wait_for(watcher, lambda s: s.making == 0)
+        self.assertEqual(done.message, "Saved first.pdf")
+        self.assertIn("Processing menu", done.failure)
+
+    def test_a_double_click_scans_once(self):
+        harness = Harness([PAPER])
+        harness.scan_gate.clear()
+        watcher = self.watch(harness)
+        self.wait_for(watcher, lambda s: s.state == State.PAPER)
+        watcher.request_scan()
+        self.assertTrue(harness.scanning.wait(SECONDS))
+        watcher.request_scan()
+        harness.scan_gate.set()
+        self.wait_for(watcher, lambda s: s.saved is not None)
+        # a job runs once the scanner is open again, after any scan asked for
+        watcher.run_on_scanner(lambda device: None).result(SECONDS)
+        self.assertEqual(len(harness.scans), 1)
+
+    def test_reconnecting_opens_the_scanner_anew(self):
+        harness = Harness([PAPER])
+        watcher = self.watch(harness)
+        self.wait_for(watcher, lambda s: s.state == State.PAPER)
+        watcher.reconnect()
+        self.wait_for(watcher, lambda s: len(harness.opened) == 2)
+        self.assertTrue(harness.opened[0].closed)
+
+    def test_a_scan_asked_for_while_changing_scanners_is_dropped(self):
+        harness = Harness([PAPER])
+        watcher = self.watch(harness)
+        self.wait_for(watcher, lambda s: s.state == State.PAPER)
+        harness.refuse = saneapi.SaneError(saneapi.IO_ERROR, "asleep")  # the new one
+        watcher.reconnect()
+        watcher.request_scan()  # the window still showed the old one's paper
+        with self.assertRaises(sane.ScanError):  # jobs run, and fail, after both
+            watcher.run_on_scanner(lambda device: None).result(SECONDS)
+        self.wait_for(watcher, lambda s: s.state == State.OFFLINE)
+        with self.assertRaises(sane.ScanError):  # one more round
+            watcher.run_on_scanner(lambda device: None).result(SECONDS)
+        self.assertEqual(harness.scanned_from, [])
+
+    def test_the_old_scanners_paper_is_not_shown_while_connecting_anew(self):
+        harness = Harness([PAPER])
+        watcher = self.watch(harness)
+        self.wait_for(watcher, lambda s: s.state == State.PAPER)
+        connecting, go_on = threading.Event(), threading.Event()
+        self.addCleanup(go_on.set)
+
+        def slow():
+            connecting.set()
+            go_on.wait(SECONDS)
+            return harness.connect()
+
+        with mock.patch.object(watcher, "_connect", slow):
+            watcher.reconnect()
+            self.assertTrue(connecting.wait(SECONDS))
+            shown = watcher.snapshot
+            go_on.set()
+        self.assertNotEqual(shown.state, State.PAPER)  # what enables Scan
+        self.assertIsNone(shown.identity)
+
+    def test_joining_with_the_wi_fi_switch_off_is_told(self):
+        busy = saneapi.SaneError(saneapi.DEVICE_BUSY, "Device busy")
+        device = mock.Mock(write_text=mock.Mock(side_effect=busy))
+        wifi = monitor.Wifi("", True, False)
+        with (
+            mock.patch.object(monitor, "wifi_of", return_value=wifi),
+            self.assertRaisesRegex(sane.ScanError, "Wi-Fi switch"),
+        ):
+            monitor.set_up_wifi(
+                device,
+                monitor.Network("office", "WPA2", "AES", -40),
+                "pass phrase",
+                others_warned=True,
+            )
+
+    def test_an_unexpected_scan_failure_stays_told(self):
+        harness = Harness([PAPER], scan_result=ValueError("odd"))
+        watcher = self.watch(harness)
+        self.wait_for(watcher, lambda s: s.state == State.PAPER)
+        with self.assertLogs("openscansnap.monitor", "ERROR"):
+            watcher.request_scan()
+            self.wait_for(watcher, lambda s: "odd" in s.failure)
+
+    def test_a_scan_asked_for_while_reconnecting_never_uses_the_scanner_before(self):
+        harness = Harness([PAPER])
+        watcher = self.watch(harness)
+        self.wait_for(watcher, lambda s: s.state == State.PAPER)
+        connect, chosen = harness.connect, threading.Event()
+
+        def refused():
+            chosen.wait(SECONDS)
+            watcher._connect = connect  # and answers at the next attempt
+            raise saneapi.SaneError(saneapi.ACCESS_DENIED, "refused")
+
+        watcher._connect = refused
+        watcher.reconnect()
+        self.wait_for(watcher, lambda s: s.state == State.OFFLINE)
+        watcher.request_scan()
+        chosen.set()
+        self.wait_for(watcher, lambda s: s.state == State.PAPER)
+        watcher.run_on_scanner(lambda device: None).result(SECONDS)
+        self.assertEqual(harness.scans, [])
+
+    def test_a_scan_asked_for_while_the_same_scanner_reconnects_is_made(self):
+        harness = Harness([PAPER])
+        watcher = self.watch(harness)
+        self.wait_for(watcher, lambda s: s.state == State.PAPER)
+        connect = harness.connect
+
+        def fails_once():
+            watcher._connect = connect
+            watcher.request_scan()
+            raise saneapi.SaneError(saneapi.IO_ERROR, "asleep")
+
+        watcher._connect = fails_once
+        watcher.request_scan()
+        self.wait_for(watcher, lambda s: len(harness.scanned_from) == 2)
+
+    def test_wi_fi_switched_off_on_the_scanner_is_told(self):
+        busy = saneapi.SaneError(saneapi.DEVICE_BUSY, "Device busy")
+        device = mock.Mock(read_text=mock.Mock(side_effect=busy))
+        with self.assertRaisesRegex(sane.ScanError, "Wi-Fi switch"):
+            monitor.networks(device)
+        failed = saneapi.SaneError(saneapi.IO_ERROR, "no")
+        device = mock.Mock(read_text=mock.Mock(side_effect=failed))
+        with self.assertRaises(saneapi.SaneError):
+            monitor.networks(device)
 
     def test_pdf_failure_is_reported(self):
         harness = Harness([PAPER], pdf_result=sane.ScanError("Every side was blank"))
@@ -593,6 +738,7 @@ class MonitorTest(unittest.TestCase):
         for error, state in (
             (sane.NotFound("No scanner found"), State.NOT_SET_UP),
             (sane.NotSetUp("No scanner set up"), State.NOT_SET_UP),
+            (sane.NotConfirmed("Found X"), State.NOT_CONFIRMED),
             (
                 sane.BadConfiguration("fujitsu.conf: no wifi line"),
                 State.BAD_CONFIGURATION,
@@ -604,6 +750,17 @@ class MonitorTest(unittest.TestCase):
                 watcher = self.watch(Harness(refuse=error))
                 done = self.wait_for(watcher, lambda s, state=state: s.state == state)
                 self.assertEqual(done.message, str(error))
+
+    def test_the_scanners_to_choose_from_are_told_until_one_is_used(self):
+        found = (discovery.Found("10.0.0.2", "iX500", "aa:aa:aa:aa:aa:aa", None, "X"),)
+        harness = Harness([NO_PAPER], refuse=sane.NotConfirmed("Found X", found))
+        watcher = self.watch(harness)
+        told = self.wait_for(watcher, lambda s: s.state == State.NOT_CONFIRMED)
+        self.assertEqual(told.found, found)
+        harness.refuse = None
+        self.assertEqual(
+            self.wait_for(watcher, lambda s: s.state == State.READY).found, ()
+        )
 
     def test_stop_closes_the_scanner(self):
         harness = Harness([PAPER])
@@ -650,6 +807,24 @@ class ModelOfTest(unittest.TestCase):
                 self.assertEqual(
                     "--ald=yes" in monitor.model_of(device).options, cap == 1
                 )
+
+    def test_an_inactive_option_is_none_of_the_scanners(self):
+        """The backend lists its Wi-Fi setup for every model, inactive where
+        the model has none."""
+        for cap, there in ((saneapi.CAP_INACTIVE, False), (0, True)):
+            with self.subTest(cap=cap):
+                library = mock.Mock()
+                option = saneapi._OptionDescriptor(
+                    name=b"wifi-networks", type=saneapi.TYPE_STRING, cap=cap
+                )
+                library._lib.sane_get_option_descriptor.side_effect = [
+                    mock.Mock(contents=option),
+                    None,
+                ]
+                device = saneapi.Device(library, 1, "fujitsu")
+                self.assertEqual(device.has("wifi-networks"), there)
+                if not there:
+                    self.assertIsNone(monitor.wifi_of(device))
 
     def test_the_model_option_names_the_model_before_the_list(self):
         device = self.device(model_option="ScanSnap iX500", listed="ScanSnap S1500")
@@ -818,6 +993,20 @@ class ConnectorTest(unittest.TestCase):
         sane.configured.return_value = self.HERE  # it was saved
         self.wifi()
         scanner.learn_mac.assert_not_called()
+
+    def test_a_scanner_with_no_known_hardware_address_is_not_opened(self):
+        # whatever answers would be sent the HostID and the password
+        self.configured(sane.Scanner("10.0.0.2", 1))
+        scanner.learn_mac.return_value = None  # nothing answers
+        with self.assertRaises(saneapi.SaneError) as caught:
+            self.wifi()
+        self.assertIsNone(monitor.connection_error(caught.exception))
+        scanner.learn_mac.return_value = None
+        scanner.learn_mac.side_effect = sane.NotConfirmed("another's")
+        with self.assertRaises(sane.NotConfirmed):
+            self.wifi()
+        opened = {name for library in self.libraries for name in library.opened}
+        self.assertEqual(opened, {sane.USB_DEVICE})
 
     def test_damaged_configuration_is_not_set_up_again(self):
         patcher = mock.patch.object(

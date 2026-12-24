@@ -1,6 +1,6 @@
 """Add to a finished app the licenses of the Conda-forge packages it carries
 something of, and the notices in the source of its packages with native code;
-run by the Ventura build (RELEASE.md) after slim_app.py, so that a package whose
+run by package.sh, for Conda's Python, after slim_app.py, so that a package whose
 libraries it removed is not listed. Run it with the Python of PREFIX.
 
     python conda_licenses.py PREFIX APP
@@ -8,6 +8,7 @@ libraries it removed is not listed. Run it with the Python of PREFIX.
 
 import json
 import plistlib
+import re
 import shutil
 import sys
 from importlib.metadata import distributions, version
@@ -29,6 +30,15 @@ NATIVE = VENDORED / "native"
 # all their own, under their own license
 COVERED = {"charset-normalizer", "cryptography", "pydantic_core", "pypdfium2"}
 COVERED |= {"pyobjc-framework-Cocoa"}
+
+# Packages with the headers of another compiled into them, whose source does not
+# have them. The wheel of scikit-image does not say which Pythran built it, so
+# its notices are those of SciPy's
+HEADERS = {"pikepdf": "nanobind", "scipy": "pythran", "scikit-image": "pythran"}
+HEADER_SOURCES = {
+    "nanobind": "https://github.com/wjakob/nanobind/archive/v{}.tar.gz",
+    "pythran": "https://github.com/serge-sans-paille/pythran/archive/{}.tar.gz",
+}
 
 
 def installed(prefix: Path) -> list[dict]:
@@ -57,6 +67,33 @@ def info(record: dict) -> Path:
     return Path(record["extracted_package_dir"]) / "info"
 
 
+def recipe(record: dict) -> str:
+    """How Conda-forge built a package, with the versions of what it used."""
+    folder = info(record) / "recipe"
+    file = next(folder.glob("meta.yaml"), folder / "rendered_recipe.yaml")
+    return file.read_text()
+
+
+def header_sources(records: list[dict]) -> dict[str, str]:
+    """The source of the headers in each package of HEADERS, at the version that
+    the recipes of the Conda packages built them with."""
+    versions = {}
+    for record in records:
+        if tool := HEADERS.get(record["name"]):
+            built_with = re.findall(
+                rf"/{tool}-(\d[\w.]*)-[^/\s]*\.conda", recipe(record)
+            )
+            found = set(built_with)
+            if len(found) != 1:
+                raise MissingLicense(f"{record['name']}: {tool} {sorted(found)}")
+            versions[tool] = found.pop()
+    return {
+        name: HEADER_SOURCES[tool].format(versions[tool])
+        for name, tool in HEADERS.items()
+        if tool in versions
+    }
+
+
 def native_file(name: str, number: str) -> Path:
     return NATIVE / f"{name}-{number}.txt"
 
@@ -83,11 +120,13 @@ def copy_native(prefix: Path, app: Path, out: Path) -> None:
     records = native_only(carried(prefix, app), app)
     packages = [(record["name"], record["version"]) for record in records]
     packages += [(name, version(name)) for name in wheels(prefix, app)]
+    headers = header_sources(records)
     for name, number in [*packages, ("sparkle", sparkle_version(app))]:
         file = native_file(name, number)
-        if not file.exists():
+        if not file.exists() or headers.get(name, "") not in file.read_text():
+            source = headers.get(name, "")
             raise MissingLicense(
-                f"no notices of {name} {number}; run native_notices.py"
+                f"no notices of {name} {number} {source}; run native_notices.py"
             )
         shutil.copyfile(file, out / file.name)
 
@@ -123,6 +162,8 @@ def main(prefix: Path, app: Path) -> None:
     copy_native(prefix, app, out / "native")
     for record in records:
         name = record["name"]
+        if licenses.only_gpl(record["license"]):
+            raise SystemExit(f"{name} is under the GPL; leave it out")
         folder = info(record)
         target = out / "conda" / name
         vendored = VENDORED / f"{'gcc-runtime' if name in RUNTIMES else name}.txt"

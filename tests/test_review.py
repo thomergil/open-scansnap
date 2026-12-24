@@ -269,6 +269,24 @@ class StoreTest(StoredScan):
         self.store.prune()
         self.assertTrue(theirs.is_dir())
 
+    def test_a_record_that_cannot_be_read_is_logged_once(self):
+        (self.keep().folder / review.RECORD).write_text("not json")
+        with self.assertLogs("openscansnap.review", "WARNING") as logged:
+            for _ in range(3):
+                self.assertEqual(self.store.scans(), [])
+        self.assertEqual(len(logged.output), 1)
+
+    def test_a_scan_being_stored_is_not_pruned(self):
+        write = review.write
+
+        def pruned_meanwhile(scan):
+            self.store.prune()  # as the menu does now and then
+            write(scan)
+
+        with mock.patch.object(review, "write", pruned_meanwhile):
+            scan = self.keep()
+        self.assertEqual(self.store.latest().name, scan.name)
+
     def test_a_store_that_is_a_link_is_left_alone(self):
         elsewhere = self.tmp / "elsewhere"
         (elsewhere / "folder").mkdir(parents=True)

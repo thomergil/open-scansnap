@@ -11,6 +11,7 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -38,9 +39,11 @@ from .options import LANGUAGE_SEPARATOR, Options, ScanMode, ShowThrough
 
 OUTPUT_NAME = "scan_%Y-%m-%d_%H%M%S"
 PDF_SUFFIX = ".pdf"
+RAW_SCAN = re.compile(r"scan_\d{4}-\d\d-\d\d_\d{6}")  # a folder named by OUTPUT_NAME
+RAW_SCANS_KEPT = 20  # in debug mode; chosen: a scan's raw sides can take 100s of MB
 OUTPUT_MODE = 0o644
 SIDES_PREFIX = "openscansnap-sides-"
-SIDES_PER_SHEET = 2  # sane.SCAN_OPTIONS scans both sides of every sheet
+SIDES_PER_SHEET = 2  # sane.SCAN_OPTIONS scans both sides of every sheet, front first
 FULL_TURN = 360  # degrees
 BLANK = "blank"  # SideResult.method for a side dropped as blank
 # zlib level (0-9) for paint PNGs, which are mostly transparent. A US Letter
@@ -255,9 +258,8 @@ def scan(options: Options, target: sane.Target, keep_raw: Path | None = None) ->
     wanted = [languages.FALLBACK] if options.automatic_language else options.languages
     missing = pages.missing_languages(wanted)
     if missing:
-        raise sane.ScanError(
-            f"Tesseract language data missing: {', '.join(missing)}; "
-            "install it with: brew install tesseract tesseract-lang"
+        raise sane.MissingLanguages(
+            f"Language data missing for text recognition: {', '.join(missing)}"
         )
     stem = time.strftime(OUTPUT_NAME)
     with logs.for_scan(stem):
@@ -280,12 +282,36 @@ def scan(options: Options, target: sane.Target, keep_raw: Path | None = None) ->
             shutil.rmtree(sides_dir, ignore_errors=True)
             raise
         if keep_raw is not None and sides:
-            raw = keep_raw / stem
-            raw.mkdir(parents=True, exist_ok=True)
-            for side in sides:
-                shutil.copy2(side, raw / side.name)
-            log.info("raw sides kept in %s", raw)
+            try:
+                copy_raw(sides, keep_raw, stem)
+            except OSError as e:  # the scan itself is still to be saved
+                log.warning("cannot keep the raw sides: %s", e)
     return Batch(stem, sides_dir, sides, stopped, target.model)
+
+
+def copy_raw(sides: list[Path], keep_raw: Path, stem: str) -> None:
+    """Copy the raw sides to a folder named stem in keep_raw, which keeps the
+    last RAW_SCANS_KEPT scans. Raises OSError when it cannot."""
+    files.private_dir(keep_raw)
+    earlier = sorted(
+        folder
+        for folder in keep_raw.iterdir()
+        if RAW_SCAN.fullmatch(folder.name) and not folder.is_symlink()
+    )
+    for folder in earlier[: 1 - RAW_SCANS_KEPT]:
+        try:
+            shutil.rmtree(folder)
+        except OSError as e:
+            log.warning("cannot remove %s: %s", folder, e)
+    raw = keep_raw / stem
+    raw.mkdir(mode=files.PRIVATE_DIR, exist_ok=True)
+    try:
+        for side in sides:
+            shutil.copy2(side, raw / side.name)
+    except OSError:  # a full disk: the PDF needs the space
+        shutil.rmtree(raw, ignore_errors=True)
+        raise
+    log.info("raw sides kept in %s", raw)
 
 
 # Progress callback: called with the step number (from 1) and the total
@@ -362,7 +388,9 @@ def _finish(
         raise stopped or sane.ScanError("Every side was blank; nothing saved")
     if stopped:
         raise PdfSaved(
-            f"{stopped}; saved the sides scanned before that in {path}", path
+            f"{stopped}. The sides scanned before that are saved in {path}. "
+            "Scan the other sheets again",
+            path,
         )
     return path
 
@@ -419,25 +447,23 @@ def assemble(
     installed = (
         set(pages.installed_languages()) if options.automatic_language else set()
     )
-    numbered = list(sides.items())
-    sheets = math.ceil(len(numbered) / SIDES_PER_SHEET)
-    for first in range(0, len(numbered), SIDES_PER_SHEET):
+    last = max(sides)
+    sheets = sorted({sheet_of(number, last) for number in sides}, key=min)
+    for count, numbers in enumerate(sheets, 1):
         started = time.monotonic()
         if progress is not None:
-            progress(first // SIDES_PER_SHEET + 1, sheets)
-        sheet_sides = numbered[first : first + SIDES_PER_SHEET]
-        numbers = [number for number, _ in sheet_sides]
-        dpi = resolution(sheet_sides[0][1])
+            progress(count, len(sheets))
+        sheet_sides = [sides[number] for number in numbers]
+        dpi = resolution(sheet_sides[0])
         measured = measure_sheet(
-            [side for _, side in sheet_sides],
+            sheet_sides,
             numbers[0],
             dpi,
             settings,
             installed,
             model,
         )
-        paired = len(sheet_sides) == SIDES_PER_SHEET
-        attempted = removes_show_through(options, paired)
+        attempted = removes_show_through(options, len(numbers) == SIDES_PER_SHEET)
         for number, one in zip(numbers, measured):
             if attempted:
                 paints[number] = (
@@ -450,8 +476,8 @@ def assemble(
             results.append(result)
         log.info(
             "sheet %d of %d: %.1f s",
-            first // SIDES_PER_SHEET + 1,
-            sheets,
+            count,
+            len(sheets),
             time.monotonic() - started,
         )
     return Assembled(results, paints)
@@ -466,6 +492,19 @@ def pdf_languages(told: list[str | None]) -> str:
         if language is not None:
             found.update(dict.fromkeys(language.split(LANGUAGE_SEPARATOR)))
     return LANGUAGE_SEPARATOR.join(found) or languages.FALLBACK
+
+
+def sheet_of(number: int, sides: int) -> range:
+    """The numbers of the sides on the same sheet as side number, of a scan
+    of sides sides: two, or one when scanning stopped before the last back."""
+    first = number - (number - 1) % SIDES_PER_SHEET
+    return range(first, min(first + SIDES_PER_SHEET, sides + 1))
+
+
+def cleaned_side(image: Image.Image, paint: showthrough.Paint | None) -> SheetSide:
+    """The cropped side whose show-through is removed: paint covers it, None
+    when nothing shows through."""
+    return SheetSide(image, image if paint is None else paint.apply(image))
 
 
 def removes_show_through(options: Options, paired: bool) -> bool:
@@ -581,10 +620,7 @@ def measure_sheet(
             showthrough.find_paint(front, back, dpi),
             showthrough.find_paint(back, front, dpi),
         ]
-        both = [
-            SheetSide(image, image if paint is None else paint.apply(image))
-            for image, paint in zip(images, paints)
-        ]
+        both = [cleaned_side(image, paint) for image, paint in zip(images, paints)]
     else:
         both = [SheetSide(image) for image in images]
     detections = [pages.Detection(side.deciding, dpi) for side in both]
@@ -662,22 +698,26 @@ def save_paint(paint: showthrough.Paint, pages_dir: Path, number: int) -> Path:
 
 def keep_sides(sides_dir: Path, out_dir: Path, stem: str) -> Path:
     """Move the scanned sides into a new folder in out_dir and return it; if
-    out_dir cannot take them, leave them where they are and return that."""
+    out_dir cannot take them all, leave them where they are and return that.
+    No side is removed before all are copied."""
     try:
         out_dir.mkdir(parents=True, exist_ok=True)
         kept = Path(tempfile.mkdtemp(prefix=f"{stem}_sides_", dir=out_dir))
-    except OSError:
+    except OSError as e:
+        log.warning("cannot keep the sides in %s: %s", out_dir, e)
         return sides_dir
     try:
-        for side in sorted(sides_dir.iterdir()):
-            shutil.move(side, kept / side.name)
+        os.rename(sides_dir, kept)  # onto the empty folder: needs no free space
+        return kept
     except OSError:
-        # some sides may have moved: put them back so they stay together
-        for side in kept.iterdir():
-            shutil.move(side, sides_dir / side.name)
-        kept.rmdir()
+        pass  # another volume: copy
+    try:
+        shutil.copytree(sides_dir, kept, dirs_exist_ok=True)
+    except OSError as e:
+        log.warning("cannot copy the sides to %s: %s", kept, e)
+        shutil.rmtree(kept, ignore_errors=True)
         return sides_dir
-    sides_dir.rmdir()
+    shutil.rmtree(sides_dir, ignore_errors=True)
     return kept
 
 

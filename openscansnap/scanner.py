@@ -38,34 +38,94 @@ def set_up(
     *,
     replacing: bool = True,
 ) -> sane.Scanner:
-    """Configure the scanner and return it. Without host, the scanner found
-    on the network: one that names this Mac's HostID, else the first that
-    answered. Without replacing, a Wi-Fi scanner configured meanwhile (by
-    the command line) is kept and returned instead. Raises sane.NotFound
-    when no scanner answers, sane.ScanError when the search cannot run."""
-    mac = None
+    """Configure the scanner and return it. Without host, the only scanner on
+    the network, or of several the one that names this Mac's HostID; with it,
+    the one there. Without replacing, a Wi-Fi scanner configured meanwhile (by the
+    command line) is kept and returned instead.
+    Raises sane.NotFound when no scanner answers, sane.NotConfirmed when
+    several do and none names this Mac, sane.ScanError when the search cannot run."""
     try:
         hostid = this_hostid() if hostid is None else hostid
-        if host is None:
-            found = choose(discovery.find(), hostid)
-            host, mac = found.host, found.mac
-    except OSError as e:  # no network interface, or the search could not be sent
+    except OSError as e:  # no network interface
         raise sane.ScanError(f"Cannot search for the scanner: {e}") from e
-    scanner = sane.Scanner(host, hostid, password, mac)
+    if host is None:
+        scanners = search()
+        found = scanners[0] if len(scanners) == 1 else choose(scanners, hostid)
+    else:
+        sane.Scanner(host, hostid, password)  # raises unless they are valid
+        found = scanner_at(host)
+        if found is None:
+            raise sane.NotFound(f"No scanner answers at {host}")
+    scanner = sane.Scanner(found.host, hostid, password, found.mac)
     with CONFIGURING:
         existing = None if replacing else sane.configured()
         if existing is not None:
             log.info("kept the scanner configured while searching")
             return existing
         save(scanner)
-    log.info("set up the scanner at %s", host)
+    log.info("set up the scanner at %s", scanner.host)
     return scanner
 
 
+def search() -> list[discovery.Found]:
+    """The scanners on this Mac's networks; raises sane.ScanError when the
+    search cannot run."""
+    try:
+        return discovery.find()
+    except OSError as e:
+        raise sane.ScanError(f"Cannot search for the scanner: {e}") from e
+
+
 def choose(found: list[discovery.Found], hostid: int) -> discovery.Found:
+    """The scanner that names this Mac (hostid). Any other is only used when
+    the user says so: it is sent this Mac's HostID and the scanner password."""
     if not found:
         raise sane.NotFound(NOT_FOUND)
-    return next((scanner for scanner in found if scanner.hostid == hostid), found[0])
+    for each in found:
+        if each.hostid == hostid:
+            return each
+    names = ", ".join(map(title, found))
+    raise sane.NotConfirmed(f"Not set up with this Mac: {names}", found)
+
+
+def is_ours(found: discovery.Found) -> bool:
+    """Whether a scanner found on the network names this Mac."""
+    try:
+        return found.hostid == this_hostid()
+    except OSError:
+        return False
+
+
+def title(found: discovery.Found) -> str:
+    """How to name a scanner found on the network."""
+    return f"ScanSnap {found.model} at {found.host}"
+
+
+def use(found: discovery.Found) -> sane.Scanner:
+    """Configure the scanner the user chose, and return it. The password set
+    for the same scanner stays, and so does the HostID, unless the scanner
+    names this Mac's. Raises sane.ScanError when it cannot be saved."""
+    try:
+        hostid = this_hostid()
+    except OSError as e:
+        raise sane.ScanError(f"Cannot find this Mac's hardware address: {e}") from e
+    with CONFIGURING:
+        try:
+            before = sane.configured()
+        except sane.BadConfiguration:
+            before = None  # replaced
+        password = None
+        if before is not None and (
+            before.mac == found.mac
+            or (before.mac is None and before.host == found.host)
+        ):
+            password = before.password
+            if found.hostid != hostid:
+                hostid = before.hostid
+        chosen = sane.Scanner(found.host, hostid, password, found.mac)
+        save(chosen)
+    log.info("the user chose the scanner at %s", chosen.host)
+    return chosen
 
 
 def follow(scanner: sane.Scanner) -> sane.Scanner | None:
@@ -83,17 +143,32 @@ def follow(scanner: sane.Scanner) -> sane.Scanner | None:
     return moved
 
 
-def learn_mac(scanner: sane.Scanner) -> sane.Scanner:
-    """scanner with the hardware address of what answers at its address,
-    configured, so follow can find it elsewhere later; scanner itself when
-    nothing answers there or the address cannot be saved."""
-    for found in search_near(scanner.host):
-        if found.host == scanner.host:
-            try:
-                return update(when_host=scanner.host, mac=found.mac)
-            except sane.ScanError as e:
-                log.info("cannot save the scanner's hardware address: %s", e)
-    return scanner
+def learn_mac(scanner: sane.Scanner) -> sane.Scanner | None:
+    """scanner, configured without a hardware address by an earlier version,
+    with that of the scanner at its address, configured; None when nothing
+    answers there, or another scanner is configured meanwhile. Without the
+    hardware address, whatever device has the scanner's IP address, on any
+    network, would be sent the HostID and the password: so raises
+    sane.NotConfirmed when what answers does not name this Mac. When it cannot
+    be saved, this check is made at each connection instead."""
+    found = scanner_at(scanner.host)
+    if found is None:
+        return None
+    choose([found], scanner.hostid)
+    try:
+        learned = update(when_host=scanner.host, mac=found.mac)
+    except sane.ScanError as e:
+        log.info("cannot save the scanner's hardware address: %s", e)
+        return replace(scanner, mac=found.mac)
+    return learned if learned.mac == found.mac else None
+
+
+def scanner_at(host: str) -> discovery.Found | None:
+    try:
+        return discovery.ask(host)
+    except OSError as e:
+        log.info("cannot ask %s: %s", host, e)
+        return None
 
 
 def search_near(host: str) -> list[discovery.Found]:
