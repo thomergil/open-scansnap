@@ -107,19 +107,30 @@ versions in `uv.lock`.
 `uv run open-scansnap` starts the CLI. `uv run open-scansnap-app` starts the
 menu bar app. [uv](https://docs.astral.sh/uv/)
 
-For a hash-pinned pip install, use the commands below. In later commands,
-replace `uv run open-scansnap` with `.venv/bin/python -m openscansnap` and
-`uv run pytest` with `.venv/bin/python -m pytest`.
+`uv.lock` alone decides the versions of the Python packages in the app, its
+tests and its builds. Commit it together with `pyproject.toml`, which names the
+packages without versions (`--raw` keeps uv from adding them). uv installs
+wheels only, and some need macOS 15 or later.
+
+- `uv add --raw NAME`: add a dependency of the app.
+- `uv add --raw --dev NAME`: add a test tool.
+- `uv add --raw --group build NAME`: add a tool that builds the app.
+- `uv lock --upgrade-package NAME`: upgrade a package. The next release build
+  stops if its [license notices](../RELEASE.md#package-and-check-the-app) must
+  be written again.
+
+The macOS 13 build takes Python and some packages from Conda-forge, pinned in
+`packaging/macos/ventura/conda-osx-arm64.lock`. `tests/test_pins.py` fails if a
+version there differs from `uv.lock`. To change one, use micromamba, with
+`PREFIX` a new folder:
 
 ```sh
-python3.13 -m venv .venv
-.venv/bin/pip install --require-hashes --only-binary :all: -r requirements.txt
+lock=packaging/macos/ventura/conda-osx-arm64.lock
+micromamba create -y -p PREFIX -f "$lock"
+CONDA_OVERRIDE_OSX=13.0 micromamba install -y -p PREFIX -c conda-forge NAME=VERSION
+sed -i '' '/^@EXPLICIT/q' "$lock"
+jq -r '"\(.url)#\(.sha256)"' PREFIX/conda-meta/*.json >> "$lock"
 ```
-
-The app build uses `requirements.txt`, generated from `requirements.in` by
-`pip-compile`. Add new dependencies to `requirements.in` and `pyproject.toml`,
-and new test tools to `requirements-test.in` and the `dev` group in
-`pyproject.toml`.
 
 ## Set up
 
@@ -227,10 +238,9 @@ uv run pytest tests/test_files.py          # one module
 uv run pytest -k show_through              # the tests with this in their names
 ```
 
-pytest-xdist runs the tests at once, but those of the fake scanner one after
-another: it needs the iX500's own ports. `uv run` installs the test tools. For
-a pip install, run
-`.venv/bin/pip install --require-hashes --only-binary :all: -r requirements-test.txt`.
+pytest-xdist runs the tests in parallel, except those that use the fake scanner:
+they run one after another because it needs the iX500's own ports. `uv run`
+installs the test tools.
 
 `tests/fake_ix500.py` emulates Wi-Fi firmware on localhost for SANE tests
 without hardware. Tests report missing prerequisites and skip. Wi-Fi tests

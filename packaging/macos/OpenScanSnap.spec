@@ -55,7 +55,6 @@ UNUSED = [
     "lxml.isoschematron",  # two of its files have no license
     "sitecustomize",  # Homebrew's, to find packages in its own folders
     "tkinter",
-    "setuptools",  # cffi, to compile extensions
     # editing in the Python prompt and debugger; readline is GPL-3.0
     *("readline", "curses", "_curses", "_curses_panel"),
     # rich, to color source code; it finds the languages through _mapping

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import unittest
 import zipfile
 from importlib.metadata import PackageNotFoundError, PathDistribution
@@ -141,25 +142,30 @@ class LicensesTest(unittest.TestCase):
         for module in ("img2pdf", "fpdf", "fontTools.svgLib.path.arc"):
             self.assertIn(module, licenses.REPLACEABLE_MODULES)
 
-    def python(self, installed, extra=()):
+    def python(self, installed, *requirements):
         def distribution(name):
             if name not in installed:
                 raise PackageNotFoundError(name)
             site = self.tmp / "site"
             info = site / f"{name}-1.dist-info"
-            write(info / "METADATA", f"Name: {name}\nLicense-Expression: MIT\n")
+            write(
+                info / "METADATA",
+                f"Name: {name}\nVersion: 1\nLicense-Expression: MIT\n",
+            )
             for relative, text in installed[name].items():
                 write(site / relative, text)
             write(info / "RECORD", "".join(f"{r},,\n" for r in installed[name]))
             return PathDistribution(info)
 
-        write(self.tmp / "root/requirements.txt", "pkg==1\n")
+        listed = write(
+            self.tmp / "requirements.txt",
+            "# made by uv\n" + "\n".join(requirements or ["pkg==1"]),
+        )
         with (
-            mock.patch.object(licenses, "ROOT", self.tmp / "root"),
             mock.patch.object(licenses, "VENDORED", self.tmp / "vendored"),
             mock.patch.object(licenses, "distribution", distribution),
         ):
-            return licenses.copy_python_licenses(self.tmp / "out", extra)
+            return licenses.copy_python_licenses(self.tmp / "out", listed)
 
     def test_python_texts(self):
         files = {
@@ -218,10 +224,23 @@ class LicensesTest(unittest.TestCase):
         write(texts, "heck 0.5.0: MIT\n")
         self.assertEqual(self.python({"pkg": files}), [("pkg", "MIT")])
 
+    def test_build_tools(self):
+        """The app may hold only packaging of what pyproject.toml has to build it."""
+        project = licenses.ROOT / "pyproject.toml"
+        tools = tomllib.loads(project.read_text())["dependency-groups"]["build"]
+        named = {name.lower() for name in licenses.BUILD_TOOLS}
+        self.assertEqual(set(tools) - named, {"packaging"})
+
     def test_installed_packages(self):
         """Every package the app needs, as installed, has its texts."""
         out = self.tmp / "out"
-        listed = dict(licenses.copy_python_licenses(out))
+        requirements = self.tmp / "requirements.txt"
+        subprocess.run(
+            [licenses.VENDORED.with_name("requirements.sh"), "app", requirements],
+            check=True,
+        )
+        listed = dict(licenses.copy_python_licenses(out, requirements))
+        self.assertIn("pyinstaller", listed)
         self.assertNotIn("networkx", listed)
         for text in (
             "pypdfium2/BUILD_LICENSES/pdfium.txt",
@@ -243,13 +262,29 @@ class LicensesTest(unittest.TestCase):
                 {"pkg": {"pkg/copying.so.dSYM/Contents/copying.so.yml": "debug"}}
             )
 
-    def test_python_extra_not_installed(self):
+    def test_python_not_as_pinned(self):
+        installed = {"pkg": {"pkg/LICENSE": "a"}}
         with self.assertRaisesRegex(licenses.MissingLicense, "absent is not installed"):
-            self.python({"pkg": {"pkg/LICENSE": "a"}}, ["absent"])
+            self.python(installed, "pkg==1", "absent==1")
+        with self.assertRaisesRegex(SystemExit, "pkg 1 is installed, not pkg==2"):
+            self.python(installed, "pkg==2")
+        with self.assertRaisesRegex(SystemExit, "macholib 1 is installed"):
+            self.python({"macholib": {}}, "macholib==2")
 
-    def test_python_extra_listed(self):
-        both = {"pkg": {"pkg/LICENSE": "a"}, "boot": {"boot/LICENSE": "b"}}
-        self.assertEqual([n for n, _ in self.python(both, ["boot"])], ["pkg", "boot"])
+    def test_python_requirements(self):
+        installed = {"pkg": {"pkg/LICENSE": "a"}, "mac": {"mac/LICENSE": "b"}}
+        listed = self.python(
+            installed | {"macholib": {}},
+            "mac==1 ; sys_platform == 'darwin' \\",
+            "    --hash=sha256:0a \\",
+            "    --hash=sha256:0b",
+            "    # via pkg",
+            "macholib==1",
+            "pkg==1 \\",
+            "    --hash=sha256:0c",
+            "windows==1 ; sys_platform == 'win32'",
+        )
+        self.assertEqual([name for name, _ in listed], ["mac", "pkg"])
 
     def test_main(self):
         prefix = self.tmp / "brew"
@@ -294,7 +329,7 @@ class LicensesTest(unittest.TestCase):
                 licenses, "copy_python_licenses", return_value=[("pkg", "MIT")]
             ),
         ):
-            licenses.main(out, [program], {"Other": other})
+            licenses.main(out, [program], {"Other": other}, self.tmp)
             self.assertEqual((out / "Other/OTHER").read_text(), "other text")
             self.assertEqual((out / "homebrew/direct/LICENSE").read_text(), "direct")
             self.assertEqual(
@@ -323,7 +358,7 @@ class LicensesTest(unittest.TestCase):
             with self.assertRaisesRegex(
                 licenses.MissingLicense, "no license for Homebrew direct"
             ):
-                licenses.main(out, [program], {})
+                licenses.main(out, [program], {}, self.tmp)
 
 
 HEADER = """# Copyright 2001 A. Author

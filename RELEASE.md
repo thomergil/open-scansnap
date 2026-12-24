@@ -8,8 +8,7 @@ Homebrew Python's pyexpat can require symbols missing from macOS 13.
 ## Set up the signing Mac
 
 Install Xcode and its command line tools, Homebrew, GitHub CLI, micromamba,
-Ruff, the [development dependencies](docs/DEVELOPMENT.md#install-macos) and the
-[test tools](docs/DEVELOPMENT.md#tests).
+Ruff and the [development dependencies](docs/DEVELOPMENT.md#install-macos).
 Sign in with `gh auth login`. Use a GitHub account with write access to
 `thomergil/open-scansnap` and `thomergil/homebrew-tap`.
 
@@ -76,9 +75,8 @@ hdiutil detach "/Volumes/Open ScanSnap"
 
 ## Prepare the release
 
-Update the version in `pyproject.toml`, `openscansnap/__init__.py` and the
-`open-scansnap` entry of `uv.lock`, review the diff for private data and commit
-on main. Prepare
+Update the version in `pyproject.toml` and `openscansnap/__init__.py`, run
+`uv lock`, review the diff for private data and commit on main. Prepare
 `dist/OpenScanSnap-VERSION-release-notes.md` with changes and update instructions.
 Keep regression samples in the ignored samples directory. Run the checks with
 the development environment and Wi-Fi SANE build installed.
@@ -94,6 +92,7 @@ the blocks with `/bin/bash`: zsh reads the `:r` in `$final:ro` as a modifier.
 set -eu
 set -o pipefail
 umask 022
+uv sync --locked --no-install-project
 repo=$PWD
 version=$(.venv/bin/python -c 'import openscansnap; print(openscansnap.__version__)')
 commit=$(git rev-parse HEAD)
@@ -129,13 +128,17 @@ ruff format --check .
 ## Build for Ventura
 
 Keep the Conda package cache until the app includes the licenses and recipes.
-The wheel pins are separate from the host development environment.
+pip keeps the Python packages that Conda installed and adds the others at the
+versions in `uv.lock`. `tests/test_pins.py` checks that the versions
+from Conda match those in `uv.lock`.
 
 ```sh
 export MAMBA_ROOT_PREFIX="$root/mamba"
 micromamba create -y -p "$prefix" -f "$pins/conda-osx-arm64.lock"
 py="$prefix/bin/python"
-"$py" -m pip install --no-deps --require-hashes --only-binary=:all: -r "$pins/pip-wheels.txt"
+requirements="$root/requirements.txt"
+packaging/macos/requirements.sh app "$requirements"
+"$py" -m pip install --no-deps --require-hashes --only-binary=:all: -r "$requirements"
 "$py" -m pip check
 ```
 
@@ -215,8 +218,7 @@ mkdir -p "$output"
 (
 app="$candidate"
 cd "$project"
-"$py" packaging/macos/licenses.py "$output/Licenses" --python pyinstaller \
-  --python pyinstaller-hooks-contrib \
+"$py" packaging/macos/licenses.py "$output/Licenses" --requirements "$requirements" \
   --other "Sparkle=$sparkle/LICENSE" \
   --other "tessdata_fast=$languages/LICENSE" \
   --other "Tesseract=$root/tesseract-source/LICENSE" \
@@ -260,6 +262,10 @@ license notice in the source of the app's Python code is not in the app, and if
 the app or its disk image outgrew `LARGEST_APP_MB` or `LARGEST_IMAGE_MB`. Fix
 the cause; never leave the check out. Raise a limit only for something the app needs.
 
+`licenses.py` stops when a wheel has a Rust crate without its license here. Run
+`.venv/bin/python packaging/macos/rust_licenses.py`, commit the new texts, and
+start the release over.
+
 `conda_licenses.py` stops when `packaging/macos/licenses/native/` has no notices
 for the version of a native package: its pin has changed. Then correct the
 versions in `HEADERS` in `native_notices.py`: the recipes of pikepdf and SciPy
@@ -295,7 +301,8 @@ codesign --verify --deep --strict "$app"
 ```sh
 dmg_env="$root/dmg-venv"
 "$py" -m venv "$dmg_env"
-"$dmg_env/bin/python" -m pip install -q --require-hashes --only-binary=:all: -r packaging/macos/dmg-requirements.txt
+packaging/macos/requirements.sh dmg "$root/dmg-requirements.txt"
+"$dmg_env/bin/python" -m pip install -q --require-hashes --only-binary=:all: -r "$root/dmg-requirements.txt"
 "$py" packaging/macos/dmg_background.py "$root/background.tiff"
 PATH="$repo/packaging/macos/dmg-tools:$dmg_env/bin:$PATH" \
   "$dmg_env/bin/dmgbuild" -s packaging/macos/dmg_settings.py -D "app=$app" \

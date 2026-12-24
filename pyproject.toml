@@ -25,7 +25,11 @@ open-scansnap = "openscansnap.__main__:main"
 open-scansnap-app = "openscansnap.menubar:main"
 
 [dependency-groups]
-dev = ["macholib", "pytest", "pytest-xdist"]
+# Installed with the app's dependencies to build it
+build = ["macholib", "packaging", "pyinstaller"]
+dev = [{ include-group = "build" }, "pytest", "pytest-xdist"]
+# Makes the disk image, in an environment of its own
+dmg = ["dmgbuild"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -35,8 +39,12 @@ pythonpath = ["."]
 addopts = "--numprocesses=auto --maxprocesses=12 --dist=loadgroup"
 
 [build-system]
-requires = ["uv_build>=0.13.15,<0.14"]
+requires = ["uv_build>=0.13.15,<0.15"]
 build-backend = "uv_build"
+
+[tool.uv]
+# Install wheels only: building one would run code that uv.lock does not pin
+no-build = true
 
 [tool.uv.build-backend]
 module-name = "openscansnap"

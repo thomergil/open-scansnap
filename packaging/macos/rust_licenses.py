@@ -13,6 +13,7 @@ from importlib.metadata import distributions
 from pathlib import Path, PurePosixPath
 
 from licenses import CRATES, VENDORED, crates, is_license
+from packaging.utils import canonicalize_name
 
 CRATE = "https://static.crates.io/crates/{0}/{0}-{1}.crate"
 
@@ -66,7 +67,7 @@ def main() -> None:
     for dist in distributions():
         if listed := crates(dist):
             with tempfile.TemporaryDirectory() as folder:
-                write(dist.name.lower().replace("_", "-"), listed, Path(folder))
+                write(canonicalize_name(dist.name), listed, Path(folder))
 
 
 if __name__ == "__main__":

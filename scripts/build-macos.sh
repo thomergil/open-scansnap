@@ -9,9 +9,9 @@
 #   PYTHON            Python 3.13 to build with (default: Homebrew's python3.13)
 #   TESSERACT_PREFIX  prepared Tesseract keg to bundle (default: the Homebrew keg)
 #
-# Needs SANE built into sane-prefix/ and Tesseract from Homebrew (see docs/DEVELOPMENT.md).
-# Python dependencies are wheels pinned by hash in requirements*.txt; nothing
-# is built from source.
+# Needs uv, SANE built into sane-prefix/ and Tesseract from Homebrew (see
+# docs/DEVELOPMENT.md). Python dependencies are wheels pinned by hash in uv.lock;
+# none is built from source.
 set -eu
 umask 022  # any user of the Mac must be able to read the app
 cd "$(dirname "$0")/.."
@@ -33,6 +33,8 @@ fi
 for need in sane-prefix/bin/scanimage "$TESSERACT_PREFIX/bin/tesseract" "$PYTHON"; do
   [ -x "$need" ] || { echo "$need not found; see docs/DEVELOPMENT.md (Install)." >&2; exit 1; }
 done
+
+command -v uv >/dev/null || { echo "uv not found; run: brew install uv" >&2; exit 1; }
 
 rm -rf "$B"
 mkdir -p "$B" dist "$CACHE"
@@ -57,7 +59,9 @@ done
 (cd "$LANGUAGE_DIR" && grep -v '^#' "$OLDPWD/$LANGUAGE_LIST" | shasum -a 256 -c - >/dev/null)
 "$PYTHON" -m venv "$B/venv"
 VPY=$B/venv/bin/python
-"$VPY" -m pip install -q --require-hashes --only-binary :all: -r requirements.txt -r requirements-dev.txt
+REQUIREMENTS=$B/requirements.txt
+packaging/macos/requirements.sh app "$REQUIREMENTS"
+"$VPY" -m pip install -q --require-hashes --only-binary :all: -r "$REQUIREMENTS"
 
 APP_NAME=$("$VPY" -c 'from openscansnap import APP_NAME; print(APP_NAME)')
 VERSION=$("$VPY" -c 'from openscansnap import __version__; print(__version__)')
@@ -76,15 +80,15 @@ if [ "${RELEASE:-}" = 1 ] && { [ "$SIGNING_IDENTITY" = - ] || [ -z "${NOTARY_KEY
 fi
 
 LICENSES=$PWD/$B/Licenses
-# the app runs on Python (CPython: python/ holds the packages, and macOS
-# folder names ignore case) and PyInstaller's bootloader, and carries both
+# Python's own license; the folder is CPython because python/ has the packages
+# and macOS folder names ignore case
 PYTHON_LICENSE=$("$VPY" -c 'import sysconfig; print(sysconfig.get_path("stdlib") + "/LICENSE.txt")')
 # the modules of Python that load Homebrew libraries and that the app uses
 PYTHON_MODULES=$("$VPY" -c 'import sysconfig; print(sysconfig.get_path("stdlib") + "/lib-dynload")')
-"$VPY" packaging/macos/licenses.py "$LICENSES" --other "Sparkle=$SPARKLE/LICENSE" \
+"$VPY" packaging/macos/licenses.py "$LICENSES" --requirements "$REQUIREMENTS" \
+  --other "Sparkle=$SPARKLE/LICENSE" \
   --other "tessdata_fast=$LANGUAGE_DIR/LICENSE" --other "CPython=$PYTHON_LICENSE" \
-  "$@" --python pyinstaller --python pyinstaller-hooks-contrib \
-  sane-prefix/bin/scanimage sane-prefix/lib/libsane.1.dylib \
+  "$@" sane-prefix/bin/scanimage sane-prefix/lib/libsane.1.dylib \
   sane-prefix/lib/sane/libsane-fujitsu.1.so "$TESSERACT_PREFIX/bin/tesseract" \
   "$PYTHON_MODULES"/_ssl.*.so "$PYTHON_MODULES"/_decimal.*.so "$PYTHON_MODULES"/_lzma.*.so
 ICON=$PWD/$B/$APP_NAME.icns
@@ -116,8 +120,9 @@ codesign --verify --deep --strict "$APP"
 # (dmgbuild, in its own environment; its sync call through dmg-tools/sync)
 "$PYTHON" -m venv "$B/dmg-venv"
 DMG_PY=$B/dmg-venv/bin/python
+packaging/macos/requirements.sh dmg "$B/dmg-requirements.txt"
 "$DMG_PY" -m pip install -q --require-hashes --only-binary :all: \
-  -r packaging/macos/dmg-requirements.txt
+  -r "$B/dmg-requirements.txt"
 BACKGROUND=$PWD/$B/dmg-background.tiff
 "$VPY" packaging/macos/dmg_background.py "$BACKGROUND"
 PATH="$PWD/packaging/macos/dmg-tools:$B/dmg-venv/bin:$PATH" \

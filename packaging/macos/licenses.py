@@ -1,17 +1,19 @@
 """Collect the licenses of what the macOS app bundles, and SANE's source
 changes, into one folder; run by scripts/build-macos.sh and RELEASE.md.
 
-    python packaging/macos/licenses.py OUT_DIR [--other NAME=LICENSE_FILE]...
-        [--python PACKAGE]... BINARY...
+    python packaging/macos/licenses.py OUT_DIR --requirements FILE
+        [--other NAME=LICENSE_FILE]... BINARY...
 
 BINARY: the native programs and libraries the app carries; the Homebrew
 libraries they load are found with otool and each one's license is copied
 from its Homebrew keg (or from packaging/macos/licenses/<formula>.txt when
-the keg has none, or not all). The Python packages are those in requirements.txt and
-those named with --python (PyInstaller, whose bootloader the app runs on);
---other names any other component's license file (CPython's, Sparkle's). One of
-these without a license stops the build; check_app.py stops it when the app
-has a Python package that is none of these.
+the keg has none, or not all). --requirements is the list of Python packages that
+uv exported and the build installed; --other names any other component's license
+file (CPython's, Sparkle's). The build stops if any of these has no license,
+except the Python packages in NOT_IN_APP, or if a listed Python package is missing
+or has another version than the list.
+check_app.py also stops it if the app has a Python package whose license was not
+copied.
 """
 
 import json
@@ -20,6 +22,8 @@ import shutil
 import subprocess
 from importlib.metadata import Distribution, PackageNotFoundError, distribution
 from pathlib import Path
+
+from packaging.requirements import Requirement
 
 ROOT = Path(__file__).resolve().parents[2]
 VENDORED = Path(__file__).with_name("licenses")
@@ -37,16 +41,17 @@ CODE_SUFFIXES = {".py", ".pyc", ".so", ".dylib"}  # e.g. pyobjc's copying module
 CRATES = "rust-crates.txt"
 # These build the app and must not be in it; PyInstaller is under the GPL, with
 # an exception for only the bootloader and loader modules it puts in every app
-BUILD_TOOLS = ("PyInstaller", "altgraph", "macholib")
-# Of requirements.txt, but nothing in the app imports them
-NOT_IN_APP = {"imageio", "networkx", "tifffile"}
+BUILD_TOOLS = ("PyInstaller", "altgraph", "macholib", "setuptools")
+# Installed for the build, but nothing of them is in the app: the build tools
+# without a part in every app, and what scikit-image uses only for work the app
+# never does
+NOT_IN_APP = {*BUILD_TOOLS, "imageio", "networkx", "tifffile"} - {"PyInstaller"}
 
 
 def is_license(path) -> bool:
     return bool(LICENSE_FILE.match(path.name)) and path.suffix not in CODE_SUFFIXES
 
 
-REQUIREMENT = re.compile(r"^([A-Za-z0-9_.-]+)==")
 # LGPL Python modules: the app stores them as plain .py files (not in
 # PyInstaller's archive), so a user can replace them as the LGPL requires.
 # fpdf is fpdf2's module; arc has code adapted from Blink
@@ -145,25 +150,35 @@ def package_files(name: str, dist: Distribution) -> dict[Path, Path]:
     return {to: source for to, source in files.items() if source.stat().st_size}
 
 
-def copy_python_licenses(
-    out: Path, extra: list[str] | tuple[str, ...] = ()
-) -> list[tuple[str, str]]:
-    """Copy the license of each package in requirements.txt, and of the
-    extra ones the app carries though it does not import them (PyInstaller's
-    bootloader); return (name, license) pairs for the notice."""
-    names = [
-        m[1]
-        for line in (ROOT / "requirements.txt").read_text().splitlines()
-        if (m := REQUIREMENT.match(line)) and m[1] not in NOT_IN_APP
-    ] + list(extra)
+def pinned(requirements: Path) -> list[Requirement]:
+    """The packages in a list that uv exported, without those for other platforms."""
+    listed = [
+        Requirement(line.removesuffix("\\"))
+        for line in requirements.read_text().splitlines()
+        if line and not line.startswith(("#", " "))  # hashes are indented
+    ]
+    return [
+        requirement
+        for requirement in listed
+        if not requirement.marker or requirement.marker.evaluate()
+    ]
+
+
+def copy_python_licenses(out: Path, requirements: Path) -> list[tuple[str, str]]:
+    """Copy the license of each package in requirements except NOT_IN_APP;
+    return (name, license) pairs for the notice. Stops if a package, one in
+    NOT_IN_APP too, is not installed at the version listed."""
     listed = []
-    for name in names:
+    for requirement in pinned(requirements):
+        name = requirement.name
         try:
             dist = distribution(name)
         except PackageNotFoundError as e:
-            if name in extra:  # named because the app carries it
-                raise MissingLicense(f"{name} is not installed") from e
-            continue  # for another platform, or not installed here
+            raise MissingLicense(f"{name} is not installed") from e
+        if dist.version not in requirement.specifier:
+            raise SystemExit(f"{name} {dist.version} is installed, not {requirement}")
+        if name in NOT_IN_APP:
+            continue
         meta = dist.metadata
         kind = meta.get("License-Expression") or next(
             (
@@ -248,7 +263,7 @@ def main(
     out: Path,
     binaries: list[Path],
     others: dict[str, Path],
-    python_extra: list[str] | tuple[str, ...] = (),
+    requirements: Path,
 ) -> None:
     if out.exists():
         shutil.rmtree(out)
@@ -258,7 +273,7 @@ def main(
     formulae = sorted(homebrew_formulae(binaries, prefix))
     for formula in formulae:
         copy_formula_license(formula, prefix, out / "homebrew")
-    python = copy_python_licenses(out / "python", python_extra)
+    python = copy_python_licenses(out / "python", requirements)
     for name, license_file in others.items():
         (out / name).mkdir(exist_ok=True)
         shutil.copy(license_file, out / name / license_file.name)
@@ -351,15 +366,15 @@ if __name__ == "__main__":
         "--other", action="append", default=[], help="NAME=LICENSE_FILE"
     )
     parser.add_argument(
-        "--python",
-        action="append",
-        default=[],
-        help="a Python package the app carries beyond requirements.txt",
+        "--requirements",
+        type=Path,
+        required=True,
+        help="the list of Python packages that uv exported for the build",
     )
     args = parser.parse_args()
     main(
         args.out,
         args.binaries,
         {k: Path(v) for k, v in (o.split("=", 1) for o in args.other)},
-        args.python,
+        args.requirements,
     )

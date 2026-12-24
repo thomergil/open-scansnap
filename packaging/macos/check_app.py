@@ -24,6 +24,7 @@ from pathlib import Path
 import nativefiles
 import source_notices
 from licenses import BUILD_TOOLS, LICENSES
+from packaging.utils import canonicalize_name
 from slim_app import OPENED
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -133,9 +134,7 @@ def unlicensed(app: Path, modules: set[str]) -> list[str]:
     for module in sorted(modules - ours):
         if module.startswith("_sysconfigdata_"):  # Python's, named for the Mac
             continue
-        packages = {
-            re.sub(r"[-_.]+", "-", name).lower() for name in owners.get(module, [])
-        }
+        packages = {canonicalize_name(name) for name in owners.get(module, [])}
         if not packages or not packages <= have:
             found.append(
                 f"no license for {module} ({', '.join(packages) or 'unknown'})"
