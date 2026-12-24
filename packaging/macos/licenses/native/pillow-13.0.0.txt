@@ -1,0 +1,1843 @@
+Notices in the source of pillow 13.0.0
+
+https://github.com/python-pillow/Pillow/archive/refs/tags/13.0.0.tar.gz
+
+========================================================================
+
+/*
+ * Copyright © 2011  Google, Inc.
+ *
+ *  This is part of HarfBuzz, a text shaping library.
+ *
+ * Permission is hereby granted, without written agreement and without
+ * license or royalty fees, to use, copy, modify, and distribute this
+ * software and its documentation for any purpose, provided that the
+ * above copyright notice and the following two paragraphs appear in
+ * all copies of this software.
+ *
+ * IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE TO ANY PARTY FOR
+ * DIRECT, INDIRECT, SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES
+ * ARISING OUT OF THE USE OF THIS SOFTWARE AND ITS DOCUMENTATION, EVEN
+ * IF THE COPYRIGHT HOLDER HAS BEEN ADVISED OF THE POSSIBILITY OF SUCH
+ * DAMAGE.
+ *
+ * THE COPYRIGHT HOLDER SPECIFICALLY DISCLAIMS ANY WARRANTIES, INCLUDING,
+ * BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND
+ * FITNESS FOR A PARTICULAR PURPOSE.  THE SOFTWARE PROVIDED HEREUNDER IS
+ * ON AN "AS IS" BASIS, AND THE COPYRIGHT HOLDER HAS NO OBLIGATION TO
+ * PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
+ *
+ * Google Author(s): Behdad Esfahbod
+ */
+
+========================================================================
+
+/*
+ * Copyright © 2015 Information Technology Authority (ITA) <foss@ita.gov.om>
+ * Copyright © 2016-2023 Khaled Hosny <khaled@aliftype.com>
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to
+ * deal in the Software without restriction, including without limitation the
+ * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+ * sell copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+ * IN THE SOFTWARE.
+ *
+ */
+
+========================================================================
+
+/*
+ * FriBiDi shim: declarations for loading libfribidi at runtime.
+ *
+ * SPDX-License-Identifier: MIT-CMU
+ * Part of Pillow; see the LICENSE file in the root of the Pillow source tree.
+ *
+ * This header declares the subset of FriBiDi's public API (types, constants
+ * and function signatures, from the FriBiDi headers named in the section
+ * comments below) needed to call into libfribidi for interoperability.
+ * It contains no FriBiDi implementation code.
+ */
+
+========================================================================
+
+/*
+ * FriBiDi shim: loads libfribidi at runtime.
+ *
+ * SPDX-License-Identifier: MIT-CMU
+ * Part of Pillow; see the LICENSE file in the root of the Pillow source tree.
+ */
+
+========================================================================
+
+/*
+ * PIL FreeType Driver
+ *
+ * a FreeType 2.X driver for PIL
+ *
+ * history:
+ * 2001-02-17 fl  Created (based on old experimental freetype 1.0 code)
+ * 2001-04-18 fl  Fixed some egcs compiler nits
+ * 2002-11-08 fl  Added unicode support; more font metrics, etc
+ * 2003-05-20 fl  Fixed compilation under 1.5.2 and newer non-unicode builds
+ * 2003-09-27 fl  Added charmap encoding support
+ * 2004-05-15 fl  Fixed compilation for FreeType 2.1.8
+ * 2004-09-10 fl  Added support for monochrome bitmaps
+ * 2006-06-18 fl  Fixed glyph bearing calculation
+ * 2007-12-23 fl  Fixed crash in family/style attribute fetch
+ * 2008-01-02 fl  Handle Unicode filenames properly
+ *
+ * Copyright (c) 1998-2007 by Secret Labs AB
+ */
+
+========================================================================
+
+/*
+ * THIS IS WORK IN PROGRESS
+ *
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * decoder for SUN RLE data.
+ *
+ * history:
+ *      97-01-04 fl     Created
+ *
+ * Copyright (c) Fredrik Lundh 1997.
+ * Copyright (c) Secret Labs AB 1997.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * THIS IS WORK IN PROGRESS.
+ *
+ * The Python Imaging Library.
+ *
+ * "arrow" outline stuff.  the contents of this module
+ * will be merged with the path module and the rest of
+ * the arrow graphics  package, but not before PIL 1.1.
+ * use at your own risk.
+ *
+ * history:
+ * 99-01-10 fl  Added to PIL (experimental)
+ *
+ * Copyright (c) Secret Labs AB 1999.
+ * Copyright (c) Fredrik Lundh 1999.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ *
+ * A binary morphology add-on for the Python Imaging Library
+ *
+ * History:
+ *   2014-06-04 Initial version.
+ *
+ * Copyright (c) 2014 Dov Grobgeld <dov.grobgeld@gmail.com>
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ *
+ * a simple math add-on for the Python Imaging Library
+ *
+ * history:
+ * 1999-02-15 fl   Created
+ * 2005-05-05 fl   Simplified and cleaned up for PIL 1.1.6
+ *
+ * Copyright (c) 1999-2005 by Secret Labs AB
+ * Copyright (c) 2005 by Fredrik Lundh
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ *
+ * decoder for DXTn-compressed data
+ *
+ * Format documentation:
+ *   https://web.archive.org/web/20170802060935/http://oss.sgi.com/projects/ogl-sample/registry/EXT/texture_compression_s3tc.txt
+ *
+ * The contents of this file are in the public domain (CC0)
+ * Full text of the CC0 license:
+ *   https://creativecommons.org/publicdomain/zero/1.0/
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * Windows DIB specifics
+ *
+ * Copyright (c) Secret Labs AB 1997-98.
+ * Copyright (c) Fredrik Lundh 1996.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * apply convolution kernel to image
+ *
+ * history:
+ * 1995-11-26 fl   Created, supports 3x3 kernels
+ * 1995-11-27 fl   Added 5x5 kernels, copy border
+ * 1999-07-26 fl   Eliminated a few compiler warnings
+ * 2002-06-09 fl   Moved kernel definitions to Python
+ * 2002-06-11 fl   Support floating point kernels
+ * 2003-09-15 fl   Added ImagingExpand helper
+ *
+ * Copyright (c) Secret Labs AB 1997-2002.  All rights reserved.
+ * Copyright (c) Fredrik Lundh 1995.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * basic channel operations
+ *
+ * history:
+ * 1996-03-28 fl   Created
+ * 1996-08-13 fl   Added and/or/xor for "1" images
+ * 1996-12-14 fl   Added add_modulo, sub_modulo
+ * 2005-09-10 fl   Fixed output values from and/or/xor
+ *
+ * Copyright (c) 1996 by Fredrik Lundh.
+ * Copyright (c) 1997 by Secret Labs AB.
+ *
+ * See the README file for details on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * colour and luminance matrix transforms
+ *
+ * history:
+ * 1996-05-18 fl:   created (brute force implementation)
+ *
+ * Copyright (c) Fredrik Lundh 1996.
+ * Copyright (c) Secret Labs AB 1997.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * convert images
+ *
+ * history:
+ * 1995-06-15 fl   created
+ * 1995-11-28 fl   added some "RGBA" and "CMYK" conversions
+ * 1996-04-22 fl   added "1" conversions (same as "L")
+ * 1996-05-05 fl   added palette conversions (hack)
+ * 1996-07-23 fl   fixed "1" conversions to zero/non-zero convention
+ * 1996-11-01 fl   fixed "P" to "L" and "RGB" to "1" conversions
+ * 1996-12-29 fl   set alpha byte in RGB converters
+ * 1997-05-12 fl   added ImagingConvert2
+ * 1997-05-30 fl   added floating point support
+ * 1997-08-27 fl   added "P" to "1" and "P" to "F" conversions
+ * 1998-01-11 fl   added integer support
+ * 1998-07-01 fl   added "YCbCr" support
+ * 1998-07-02 fl   added "RGBX" conversions (sort of)
+ * 1998-07-04 fl   added floyd-steinberg dithering
+ * 1998-07-12 fl   changed "YCrCb" to "YCbCr" (!)
+ * 1998-12-29 fl   added basic "I;16" and "I;16B" conversions
+ * 1999-02-03 fl   added "RGBa", and "BGR" conversions (experimental)
+ * 2003-09-26 fl   added "LA" and "PA" conversions (experimental)
+ * 2005-05-05 fl   fixed "P" to "1" threshold
+ * 2005-12-08 fl   fixed palette memory leak in topalette
+ *
+ * Copyright (c) 1997-2005 by Secret Labs AB.
+ * Copyright (c) 1995-1997 by Fredrik Lundh.
+ *
+ * See the README file for details on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * copy image
+ *
+ * history:
+ * 95-11-26 fl   Moved from Imaging.c
+ * 97-05-12 fl   Added ImagingCopy2
+ * 97-08-28 fl   Allow imOut == NULL in ImagingCopy2
+ *
+ * Copyright (c) Fredrik Lundh 1995-97.
+ * Copyright (c) Secret Labs AB 1997.
+ *
+ * See the README file for details on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * cut region from image
+ *
+ * history:
+ * 95-11-27 fl Created
+ * 98-07-10 fl Fixed "null result" error
+ * 99-02-05 fl Rewritten to use Paste primitive
+ *
+ * Copyright (c) Secret Labs AB 1997-99.
+ * Copyright (c) Fredrik Lundh 1995.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * declarations for the OpenJPEG codec interface.
+ *
+ * Copyright (c) 2014 by Coriolis Systems Limited
+ * Copyright (c) 2014 by Alastair Houghton
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * declarations for the imaging core library
+ *
+ * Copyright (c) 1997-2005 by Secret Labs AB
+ * Copyright (c) 1995-2005 by Fredrik Lundh
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * fill image with constant pixel value
+ *
+ * history:
+ * 95-11-26 fl moved from Imaging.c
+ * 96-05-17 fl added radial fill, renamed wedge to linear
+ * 98-06-23 fl changed ImageFill signature
+ *
+ * Copyright (c) Secret Labs AB 1997-98.  All rights reserved.
+ * Copyright (c) Fredrik Lundh 1995-96.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * hash tables used by the image quantizer
+ *
+ * history:
+ * 98-09-10 tjs  Contributed
+ * 98-12-29 fl   Added to PIL 1.0b1
+ *
+ * Written by Toby J Sargeant <tjs@longford.cs.monash.edu.au>.
+ *
+ * Copyright (c) 1998 by Toby J Sargeant
+ * Copyright (c) 1998 by Secret Labs AB
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * heap data type used by the image quantizer
+ *
+ * history:
+ * 98-09-10 tjs  Contributed
+ * 98-12-29 fl   Added to PIL 1.0b1
+ *
+ * Written by Toby J Sargeant <tjs@longford.cs.monash.edu.au>.
+ *
+ * Copyright (c) 1998 by Toby J Sargeant
+ * Copyright (c) 1998 by Secret Labs AB
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * helpers to bounding boxes, min/max values, number of colors, etc.
+ *
+ * history:
+ * 1996-07-22 fl   Created
+ * 1996-12-30 fl   Added projection stuff
+ * 1998-07-12 fl   Added extrema stuff
+ * 2004-09-17 fl   Added colors stuff
+ *
+ * Copyright (c) 1997-2004 by Secret Labs AB.
+ * Copyright (c) 1996-2004 by Fredrik Lundh.
+ *
+ * See the README file for details on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * histogram support
+ *
+ * history:
+ * 1995-06-15 fl   Created.
+ * 1996-04-05 fl   Fixed histogram for multiband images.
+ * 1997-02-23 fl   Added mask support
+ * 1998-07-01 fl   Added basic 32-bit float/integer support
+ *
+ * Copyright (c) 1997-2003 by Secret Labs AB.
+ * Copyright (c) 1995-2003 by Fredrik Lundh.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * image quantizer
+ *
+ * history:
+ * 1998-09-10 tjs  Contributed
+ * 1998-12-29 fl   Added to PIL 1.0b1
+ * 2004-02-21 fl   Fixed bogus free() on quantization error
+ * 2005-02-07 fl   Limit number of colors to 256
+ *
+ * Written by Toby J Sargeant <tjs@longford.cs.monash.edu.au>.
+ *
+ * Copyright (c) 1998 by Toby J Sargeant
+ * Copyright (c) 1998-2004 by Secret Labs AB.  All rights reserved.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * imaging access objects
+ *
+ * Copyright (c) Fredrik Lundh 2009.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * imaging display object for Windows
+ *
+ * history:
+ * 1996-05-12 fl  Created
+ * 1996-05-17 fl  Up and running
+ * 1996-05-21 fl  Added palette stuff
+ * 1996-05-26 fl  Added query palette and mode inquery
+ * 1997-09-21 fl  Added draw primitive
+ * 1998-01-20 fl  Use StretchDIBits instead of StretchBlt
+ * 1998-12-30 fl  Plugged a resource leak in DeleteDIB (from Roger Burnham)
+ *
+ * Copyright (c) Secret Labs AB 1997-2001.
+ * Copyright (c) Fredrik Lundh 1996.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * imaging palette object
+ *
+ * history:
+ * 1996-05-05 fl   Added to library
+ * 1996-05-27 fl   Added colour mapping stuff
+ * 1997-05-12 fl   Support RGBA palettes
+ * 2005-02-09 fl   Removed grayscale entries from web palette
+ *
+ * Copyright (c) Secret Labs AB 1997-2005.  All rights reserved.
+ * Copyright (c) Fredrik Lundh 1995-1997.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * imaging storage object
+ *
+ * This baseline implementation is designed to efficiently handle
+ * large images, provided they fit into the available memory.
+ *
+ * history:
+ * 1995-06-15 fl   Created
+ * 1995-09-12 fl   Updated API, compiles silently under ANSI C++
+ * 1995-11-26 fl   Compiles silently under Borland 4.5 as well
+ * 1996-05-05 fl   Correctly test status from Prologue
+ * 1997-05-12 fl   Increased THRESHOLD (to speed up Tk interface)
+ * 1997-05-30 fl   Added support for floating point images
+ * 1997-11-17 fl   Added support for "RGBX" images
+ * 1998-01-11 fl   Added support for integer images
+ * 1998-03-05 fl   Exported Prologue/Epilogue functions
+ * 1998-07-01 fl   Added basic "YCrCb" support
+ * 1998-07-03 fl   Attach palette in prologue for "P" images
+ * 1998-07-09 hk   Don't report MemoryError on zero-size images
+ * 1998-07-12 fl   Change "YCrCb" to "YCbCr" (!)
+ * 1998-10-26 fl   Added "I;16" and "I;16B" storage modes (experimental)
+ * 1998-12-29 fl   Fixed allocation bug caused by previous fix
+ * 1999-02-03 fl   Added "RGBa" and "BGR" modes (experimental)
+ * 2001-04-22 fl   Fixed potential memory leak in ImagingCopyPalette
+ * 2003-09-26 fl   Added "LA" and "PA" modes (experimental)
+ * 2005-10-02 fl   Added image counter
+ *
+ * Copyright (c) 1998-2005 by Secret Labs AB
+ * Copyright (c) 1995-2005 by Fredrik Lundh
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * interpolate between two existing images
+ *
+ * history:
+ * 96-03-20 fl Created
+ * 96-05-18 fl Simplified blend expression
+ * 96-10-05 fl Fixed expression bug, special case for interpolation
+ *
+ * Copyright (c) Fredrik Lundh 1996.
+ * Copyright (c) Secret Labs AB 1997.
+ *
+ * See the README file for details on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * min, max, median filters
+ *
+ * history:
+ * 2002-06-08 fl    Created
+ *
+ * Copyright (c) Secret Labs AB 2002.  All rights reserved.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * mode filter
+ *
+ * history:
+ * 2002-06-08 fl    Created (based on code from IFUNC95)
+ * 2004-10-05 fl    Rewritten; use a simpler brute-force algorithm
+ *
+ * Copyright (c) Secret Labs AB 2002-2004.  All rights reserved.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * negate image
+ *
+ * to do:
+ *      FIXME: Maybe this should be implemented using ImagingPoint()
+ *
+ * history:
+ * 95-11-27 fl: Created
+ *
+ * Copyright (c) Fredrik Lundh 1995.
+ * Copyright (c) Secret Labs AB 1997.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * offset an image in x and y directions
+ *
+ * history:
+ * 96-07-22 fl: Created
+ * 98-11-01 cgw@pgt.com: Fixed negative-array index bug
+ *
+ * Copyright (c) Fredrik Lundh 1996.
+ * Copyright (c) Secret Labs AB 1997.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * paste image on another image
+ *
+ * history:
+ * 96-03-27 fl  Created
+ * 96-07-16 fl  Support "1", "L" and "RGBA" masks
+ * 96-08-16 fl  Merged with opaque paste
+ * 97-01-17 fl  Faster blending, added support for RGBa images
+ * 97-08-27 fl  Faster masking for 32-bit images
+ * 98-02-02 fl  Fixed MULDIV255 macro for gcc
+ * 99-02-02 fl  Added "RGBa" mask support
+ * 99-02-06 fl  Rewritten.  Added support for masked fill operations.
+ * 99-12-08 fl  Fixed matte fill.
+ *
+ * Copyright (c) Fredrik Lundh 1996-97.
+ * Copyright (c) Secret Labs AB 1997-99.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * platform declarations for the imaging core library
+ *
+ * Copyright (c) Fredrik Lundh 1995-2003.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * point (pixel) translation
+ *
+ * history:
+ * 1995-11-27 fl   Created
+ * 1996-03-31 fl   Fixed colour support
+ * 1996-08-13 fl   Support 8-bit to "1" thresholding
+ * 1997-05-31 fl   Added floating point transform
+ * 1998-07-02 fl   Added integer point transform
+ * 1998-07-17 fl   Support L to anything lookup
+ * 2004-12-18 fl   Refactored; added I to L lookup
+ *
+ * Copyright (c) 1997-2004 by Secret Labs AB.
+ * Copyright (c) 1995-2004 by Fredrik Lundh.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * quantization using libimagequant, a part of pngquant.
+ *
+ * Copyright (c) 2016 Marcin Kurczewski <rr-@sakuya.pl>
+ *
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * stuff to extract and paste back individual bands
+ *
+ * history:
+ * 1996-03-20 fl   Created
+ * 1997-08-27 fl   Fixed putband for single band targets.
+ * 2003-09-26 fl   Fixed getband/putband for 2-band images (LA, PA).
+ *
+ * Copyright (c) 1997-2003 by Secret Labs AB.
+ * Copyright (c) 1996-1997 by Fredrik Lundh.
+ *
+ * See the README file for details on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library
+ * $Id$
+ *
+ * various special effects and image generators
+ *
+ * history:
+ * 1997-05-21 fl   Just for fun
+ * 1997-06-05 fl   Added mandelbrot generator
+ * 2003-05-24 fl   Added perlin_turbulence generator (in progress)
+ *
+ * Copyright (c) 1997-2003 by Fredrik Lundh.
+ * Copyright (c) 1997 by Secret Labs AB.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ *
+ * 2D path utilities
+ *
+ * history:
+ * 1996-11-04 fl   Added to PIL (incomplete)
+ * 1996-11-05 fl   Added sequence semantics
+ * 1997-02-28 fl   Fixed getbbox
+ * 1997-06-12 fl   Added id attribute
+ * 1997-06-14 fl   Added slicing and setitem
+ * 1998-12-29 fl   Improved sequence handling (from Richard Jones)
+ * 1999-01-10 fl   Fixed IndexError test for 1.5 (from Fred Drake)
+ * 2000-10-12 fl   Added special cases for tuples and lists
+ * 2002-10-27 fl   Added clipping boilerplate
+ * 2004-09-19 fl   Added tolist(flat) variant
+ * 2005-05-06 fl   Added buffer interface support to path constructor
+ *
+ * notes:
+ * FIXME: fill in remaining slots in the sequence api
+ *
+ * Copyright (c) 1997-2005 by Secret Labs AB
+ * Copyright (c) 1997-2005 by Fredrik Lundh
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ *
+ * display support (and other windows-related stuff)
+ *
+ * History:
+ * 1996-05-13 fl  Windows DIB support
+ * 1996-05-21 fl  Added palette stuff
+ * 1996-05-28 fl  Added display_mode stuff
+ * 1997-09-21 fl  Added draw primitive
+ * 2001-09-17 fl  Added ImagingGrabScreen (from _grabscreen.c)
+ * 2002-05-12 fl  Added ImagingListWindows
+ * 2002-11-19 fl  Added clipboard support
+ * 2002-11-25 fl  Added GetDC/ReleaseDC helpers
+ * 2003-05-21 fl  Added create window support (including window callback)
+ * 2003-09-05 fl  Added fromstring/tostring methods
+ * 2009-03-14 fl  Added WMF support (from pilwmf)
+ *
+ * Copyright (c) 1997-2003 by Secret Labs AB.
+ * Copyright (c) 1996-1997 by Fredrik Lundh.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ *
+ * standard decoder interfaces for the Imaging library
+ *
+ * history:
+ * 1996-03-28 fl   Moved from _imagingmodule.c
+ * 1996-04-15 fl   Support subregions in setimage
+ * 1996-04-19 fl   Allocate decoder buffer (where appropriate)
+ * 1996-05-02 fl   Added jpeg decoder
+ * 1996-05-12 fl   Compile cleanly as C++
+ * 1996-05-16 fl   Added hex decoder
+ * 1996-05-26 fl   Added jpeg configuration parameters
+ * 1996-12-14 fl   Added zip decoder
+ * 1996-12-30 fl   Plugged potential memory leak for tiled images
+ * 1997-01-03 fl   Added fli and msp decoders
+ * 1997-01-04 fl   Added sun_rle and tga_rle decoders
+ * 1997-05-31 fl   Added bitfield decoder
+ * 1998-09-11 fl   Added orientation and pixelsize fields to tga_rle decoder
+ * 1998-12-29 fl   Added mode/rawmode argument to decoders
+ * 1998-12-30 fl   Added mode argument to *all* decoders
+ * 2002-06-09 fl   Added stride argument to pcx decoder
+ *
+ * Copyright (c) 1997-2002 by Secret Labs AB.
+ * Copyright (c) 1995-2002 by Fredrik Lundh.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ *
+ * standard encoder interfaces for the Imaging library
+ *
+ * History:
+ * 1996-04-19 fl   Based on decoders.c
+ * 1996-05-12 fl   Compile cleanly as C++
+ * 1996-12-30 fl   Plugged potential memory leak for tiled images
+ * 1997-01-03 fl   Added GIF encoder
+ * 1997-01-05 fl   Plugged encoder buffer leaks
+ * 1997-01-11 fl   Added encode_to_file method
+ * 1998-03-09 fl   Added mode/rawmode argument to encoders
+ * 1998-07-09 fl   Added interlace argument to GIF encoder
+ * 1999-02-07 fl   Added PCX encoder
+ *
+ * Copyright (c) 1997-2001 by Secret Labs AB
+ * Copyright (c) 1996-1997 by Fredrik Lundh
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ *
+ * standard memory mapping interface for the Imaging library
+ *
+ * history:
+ * 1998-03-05 fl   added Win32 read mapping
+ * 1999-02-06 fl   added "I;16" support
+ * 2003-04-21 fl   added PyImaging_MapBuffer primitive
+ *
+ * Copyright (c) 1998-2003 by Secret Labs AB.
+ * Copyright (c) 2003 by Fredrik Lundh.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ *
+ * the imaging library bindings
+ *
+ * history:
+ * 1995-09-24 fl   Created
+ * 1996-03-24 fl   Ready for first public release (release 0.0)
+ * 1996-03-25 fl   Added fromstring (for Jack's "img" library)
+ * 1996-03-28 fl   Added channel operations
+ * 1996-03-31 fl   Added point operation
+ * 1996-04-08 fl   Added new/new_block/new_array factories
+ * 1996-04-13 fl   Added decoders
+ * 1996-05-04 fl   Added palette hack
+ * 1996-05-12 fl   Compile cleanly as C++
+ * 1996-05-19 fl   Added matrix conversions, gradient fills
+ * 1996-05-27 fl   Added display_mode
+ * 1996-07-22 fl   Added getbbox, offset
+ * 1996-07-23 fl   Added sequence semantics
+ * 1996-08-13 fl   Added logical operators, point mode
+ * 1996-08-16 fl   Modified paste interface
+ * 1996-09-06 fl   Added putdata methods, use abstract interface
+ * 1996-11-01 fl   Added xbm encoder
+ * 1996-11-04 fl   Added experimental path stuff, draw_lines, etc
+ * 1996-12-10 fl   Added zip decoder, crc32 interface
+ * 1996-12-14 fl   Added modulo arithmetics
+ * 1996-12-29 fl   Added zip encoder
+ * 1997-01-03 fl   Added fli and msp decoders
+ * 1997-01-04 fl   Added experimental sun_rle and tga_rle decoders
+ * 1997-01-05 fl   Added gif encoder, getpalette hack
+ * 1997-02-23 fl   Added histogram mask
+ * 1997-05-12 fl   Minor tweaks to match the IFUNC95 interface
+ * 1997-05-21 fl   Added noise generator, spread effect
+ * 1997-06-05 fl   Added mandelbrot generator
+ * 1997-08-02 fl   Modified putpalette to coerce image mode if necessary
+ * 1998-01-11 fl   Added INT32 support
+ * 1998-01-22 fl   Fixed draw_points to draw the last point too
+ * 1998-06-28 fl   Added getpixel, getink, draw_ink
+ * 1998-07-12 fl   Added getextrema
+ * 1998-07-17 fl   Added point conversion to arbitrary formats
+ * 1998-09-21 fl   Added support for resampling filters
+ * 1998-09-22 fl   Added support for quad transform
+ * 1998-12-29 fl   Added support for arcs, chords, and pieslices
+ * 1999-01-10 fl   Added some experimental arrow graphics stuff
+ * 1999-02-06 fl   Added draw_bitmap, font acceleration stuff
+ * 2001-04-17 fl   Fixed some egcs compiler nits
+ * 2001-09-17 fl   Added screen grab primitives (win32)
+ * 2002-03-09 fl   Added stretch primitive
+ * 2002-03-10 fl   Fixed filter handling in rotate
+ * 2002-06-06 fl   Added I, F, and RGB support to putdata
+ * 2002-06-08 fl   Added rankfilter
+ * 2002-06-09 fl   Added support for user-defined filter kernels
+ * 2002-11-19 fl   Added clipboard grab primitives (win32)
+ * 2002-12-11 fl   Added draw context
+ * 2003-04-26 fl   Tweaks for Python 2.3 beta 1
+ * 2003-05-21 fl   Added createwindow primitive (win32)
+ * 2003-09-13 fl   Added thread section hooks
+ * 2003-09-15 fl   Added expand helper
+ * 2003-09-26 fl   Added experimental LA support
+ * 2004-02-21 fl   Handle zero-size images in quantize
+ * 2004-06-05 fl   Added ptr attribute (used to access Imaging objects)
+ * 2004-06-05 fl   Don't crash when fetching pixels from zero-wide images
+ * 2004-09-17 fl   Added getcolors
+ * 2004-10-04 fl   Added modefilter
+ * 2005-10-02 fl   Added access proxy
+ * 2006-06-18 fl   Always draw last point in polyline
+ *
+ * Copyright (c) 1997-2006 by Secret Labs AB
+ * Copyright (c) 1995-2006 by Fredrik Lundh
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ *
+ * tkinter hooks
+ *
+ * history:
+ * 99-07-26 fl created
+ * 99-08-15 fl moved to its own support module
+ *
+ * Copyright (c) Secret Labs AB 1999.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * Declarations for a fast, suspendable GIF decoder.
+ *
+ * Copyright (c) Fredrik Lundh 1995-96.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * TK interface for Python Imaging objects
+ *
+ * Copies (parts of) a named display memory to a photo image object.
+ * Also contains code to create an display memory.  Under Tk, a
+ * display memory is simply an "L" or "RGB" image memory that is
+ * allocated in a single block.
+ *
+ * To use this module, import the _imagingtk module (ImageTk does
+ * this for you).
+ *
+ * If you're using Python in an embedded context, you can add the
+ * following lines to your Tcl_AppInit function (in tkappinit.c)
+ * instead.  Put them after the calls to Tcl_Init and Tk_Init:
+ *
+ *      {
+ *          extern void TkImaging_Init(Tcl_Interp* interp);
+ *          TkImaging_Init(interp);
+ *      }
+ *
+ * This registers a Tcl command called "PyImagingPhoto", which is used
+ * to communicate between PIL and Tk's PhotoImage handler.
+ *
+
+ * History:
+ * 1995-09-12 fl  Created
+ * 1996-04-08 fl  Ready for release
+ * 1997-05-09 fl  Use command instead of image type
+ * 2001-03-18 fl  Initialize alpha layer pointer (struct changed in Tk 8.3)
+ * 2003-04-23 fl  Fixed building for Tk 8.4.1 and later (Jack Jansen)
+ * 2004-06-24 fl  Fixed building for Tk 8.4.6 and later.
+ *
+ * Copyright (c) 1997-2004 by Secret Labs AB
+ * Copyright (c) 1995-2004 by Fredrik Lundh
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * a fast, suspendable GIF decoder
+ *
+ * history:
+ * 95-09-03 fl Created
+ * 95-09-05 fl Fixed sign problem on 16-bit platforms
+ * 95-09-13 fl Added some storage shortcuts
+ * 96-03-28 fl Revised API, integrated with PIL
+ * 96-12-10 fl Added interlace support
+ * 96-12-16 fl Fixed premature termination bug introduced by last fix
+ * 97-01-05 fl Don't mess up on bogus configuration
+ * 97-01-17 fl Don't mess up on very small, interlaced files
+ * 99-02-07 fl Minor speedups
+ *
+ * Copyright (c) Secret Labs AB 1997-99.
+ * Copyright (c) Fredrik Lundh 1995-97.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * a simple drawing package for the Imaging library
+ *
+ * history:
+ * 1996-04-13 fl  Created.
+ * 1996-04-30 fl  Added transforms and polygon support.
+ * 1996-08-12 fl  Added filled polygons.
+ * 1996-11-05 fl  Fixed float/int confusion in polygon filler
+ * 1997-07-04 fl  Support 32-bit images (C++ would have been nice)
+ * 1998-09-09 fl  Eliminated qsort casts; improved rectangle clipping
+ * 1998-09-10 fl  Fixed fill rectangle to include lower edge (!)
+ * 1998-12-29 fl  Added arc, chord, and pieslice primitives
+ * 1999-01-10 fl  Added some level 2 ("arrow") stuff (experimental)
+ * 1999-02-06 fl  Added bitmap primitive
+ * 1999-07-26 fl  Eliminated a compiler warning
+ * 1999-07-31 fl  Pass ink as void* instead of int
+ * 2002-12-10 fl  Added experimental RGBA-on-RGB drawing
+ * 2004-09-04 fl  Support simple wide lines (no joins)
+ * 2005-05-25 fl  Fixed line width calculation
+ *
+ * Copyright (c) 1996-2006 by Fredrik Lundh
+ * Copyright (c) 1997-2006 by Secret Labs AB.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * code to convert YCbCr data
+ *
+ * history:
+ * 98-07-01 hk Created
+ *
+ * Copyright (c) Secret Labs AB 1998
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * code to convert and unpack PhotoYCC data
+ *
+ * history:
+ * 97-01-25 fl Moved from PcdDecode.c
+ *
+ * Copyright (c) Fredrik Lundh 1996-97.
+ * Copyright (c) Secret Labs AB 1997.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * code to pack raw data
+ *
+ * history:
+ * 1996-04-30 fl   Created
+ * 1996-05-12 fl   Published a few RGB packers
+ * 1996-11-01 fl   More RGB packers (Tk booster stuff)
+ * 1996-12-30 fl   Added P;1, P;2 and P;4 packers
+ * 1997-06-02 fl   Added F (F;32NF) packer
+ * 1997-08-28 fl   Added 1 as L packer
+ * 1998-02-08 fl   Added I packer
+ * 1998-03-09 fl   Added mode field, RGBA/RGBX as RGB packers
+ * 1998-07-01 fl   Added YCbCr support
+ * 1998-07-12 fl   Added I 16 packer
+ * 1999-02-03 fl   Added BGR packers
+ * 2003-09-26 fl   Added LA/PA packers
+ * 2006-06-22 fl   Added CMYK;I packer
+ *
+ * Copyright (c) 1997-2006 by Secret Labs AB.
+ * Copyright (c) 1996-1997 by Fredrik Lundh.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * code to unpack raw data from various file formats
+ *
+ * history:
+ * 1996-03-07 fl   Created (from various decoders)
+ * 1996-04-19 fl   Added band unpackers
+ * 1996-05-12 fl   Published RGB unpackers
+ * 1996-05-27 fl   Added nibble unpacker
+ * 1996-12-10 fl   Added complete set of PNG unpackers
+ * 1996-12-29 fl   Set alpha byte in RGB unpackers
+ * 1997-01-05 fl   Added remaining TGA unpackers
+ * 1997-01-18 fl   Added inverting band unpackers
+ * 1997-01-25 fl   Added FlashPix unpackers
+ * 1997-05-31 fl   Added floating point unpackers
+ * 1998-02-08 fl   Added I unpacker
+ * 1998-07-01 fl   Added YCbCr unpacker
+ * 1998-07-02 fl   Added full set of integer unpackers
+ * 1998-12-29 fl   Added mode field, I;16 unpackers
+ * 1998-12-30 fl   Added RGBX modes
+ * 1999-02-04 fl   Fixed I;16 unpackers
+ * 2003-05-13 fl   Added L/RGB reversed unpackers
+ * 2003-09-26 fl   Added LA/PA and RGBa->RGB unpackers
+ *
+ * Copyright (c) 1997-2003 by Secret Labs AB.
+ * Copyright (c) 1996-1997 by Fredrik Lundh.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * coder for JPEG data
+ *
+ * history:
+ * 1996-05-06 fl   created
+ * 1996-07-16 fl   don't drop last block of encoded data
+ * 1996-12-30 fl   added quality and progressive settings
+ * 1997-01-08 fl   added streamtype settings
+ * 1998-01-31 fl   adapted to libjpeg 6a
+ * 1998-07-12 fl   added YCbCr support
+ * 2001-04-16 fl   added DPI write support
+ *
+ * Copyright (c) 1997-2001 by Secret Labs AB
+ * Copyright (c) 1995-1997 by Fredrik Lundh
+ *
+ * See the README file for details on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * coder for ZIP (deflated) image data
+ *
+ * History:
+ * 96-12-29 fl  created
+ * 96-12-30 fl  adaptive filter selection, encoder tuning
+ *
+ * Copyright (c) Fredrik Lundh 1996.
+ * Copyright (c) Secret Labs AB 1997.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * coder for raw data
+ *
+ * FIXME: This encoder will fail if the buffer is not large enough to
+ * hold one full line of data.  There's a workaround for this problem
+ * in ImageFile.py, but it should be solved here instead.
+ *
+ * history:
+ * 96-04-30 fl created
+ * 97-01-03 fl fixed padding
+ *
+ * Copyright (c) Fredrik Lundh 1996-97.
+ * Copyright (c) Secret Labs AB 1997.
+ *
+ * See the README file for information on usage and redistribution.  */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * declarations for the IJG JPEG codec interface.
+ *
+ * Copyright (c) 1995-2001 by Secret Labs AB
+ * Copyright (c) 1995-1996 by Fredrik Lundh
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * declarations for the ZIP codecs
+ *
+ * Copyright (c) Fredrik Lundh 1996.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * decoder for Autodesk Animator FLI/FLC animations
+ *
+ * history:
+ * 97-01-03 fl Created
+ * 97-01-17 fl Added SS2 support (FLC)
+ *
+ * Copyright (c) Fredrik Lundh 1997.
+ * Copyright (c) Secret Labs AB 1997.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * decoder for JPEG image data.
+ *
+ * history:
+ * 1996-05-02 fl   Created
+ * 1996-05-05 fl   Handle small JPEG files correctly
+ * 1996-05-28 fl   Added "draft mode" support
+ * 1997-01-25 fl   Added colour conversion override
+ * 1998-01-31 fl   Adapted to libjpeg 6a
+ * 1998-07-12 fl   Extended YCbCr support
+ * 1998-12-29 fl   Added new state to handle suspension in multipass modes
+ * 2000-10-12 fl   Suppress warnings
+ * 2000-12-04 fl   Suppress errors beyond end of image data
+ *
+ * Copyright (c) 1998-2000 Secret Labs AB
+ * Copyright (c) 1996-2000 Fredrik Lundh
+ *
+ * See the README file for details on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * decoder for JPEG2000 image data.
+ *
+ * history:
+ * 2014-03-12 ajh  Created
+ *
+ * Copyright (c) 2014 Coriolis Systems Limited
+ * Copyright (c) 2014 Alastair Houghton
+ *
+ * See the README file for details on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * decoder for PCX image data.
+ *
+ * history:
+ * 95-09-14 fl Created
+ *
+ * Copyright (c) Fredrik Lundh 1995.
+ * Copyright (c) Secret Labs AB 1997.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * decoder for PackBits image data.
+ *
+ * history:
+ * 96-04-19 fl Created
+ *
+ * Copyright (c) Fredrik Lundh 1996.
+ * Copyright (c) Secret Labs AB 1997.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * decoder for Sgi RLE data.
+ *
+ * history:
+ * 2017-07-28 mb    fixed for images larger than 64KB
+ * 2017-07-20 mb    created
+ *
+ * Copyright (c) Mickael Bonfill 2017.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * decoder for Targa RLE data.
+ *
+ * history:
+ * 97-01-04 fl created
+ * 98-09-11 fl don't one byte per pixel; take orientation into account
+ *
+ * Copyright (c) Fredrik Lundh 1997.
+ * Copyright (c) Secret Labs AB 1997-98.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * decoder for XBM hex image data
+ *
+ * history:
+ * 96-04-13 fl Created
+ *
+ * Copyright (c) Fredrik Lundh 1996.
+ * Copyright (c) Secret Labs AB 1997.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * decoder for ZIP (deflated) image data.
+ *
+ * history:
+ * 1996-12-14 fl   Created (for PNG)
+ * 1997-01-15 fl   Prepared to read TIFF/ZIP
+ * 2001-11-19 fl   PNG incomplete read patch (from Bernhard Herzog)
+ *
+ * Copyright (c) Fredrik Lundh 1996.
+ * Copyright (c) Secret Labs AB 1997-2001.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * decoder for hex encoded image data
+ *
+ * history:
+ * 96-05-16 fl Created
+ *
+ * Copyright (c) Fredrik Lundh 1996.
+ * Copyright (c) Secret Labs AB 1997.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * decoder for packed bitfields (converts to floating point)
+ *
+ * history:
+ * 97-05-31 fl created (much more than originally intended)
+ *
+ * Copyright (c) Fredrik Lundh 1997.
+ * Copyright (c) Secret Labs AB 1997.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * decoder for raw (uncompressed) image data
+ *
+ * history:
+ * 96-03-07 fl rewritten
+ *
+ * Copyright (c) Fredrik Lundh 1996.
+ * Copyright (c) Secret Labs AB 1997.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * decoder for uncompressed PCD image data.
+ *
+ * history:
+ * 96-05-10 fl Created
+ * 96-05-18 fl New tables
+ * 97-01-25 fl Use PhotoYCC unpacker
+ *
+ * notes:
+ * This driver supports uncompressed PCD modes only
+ * (resolutions up to 768x512).
+ *
+ * Copyright (c) Fredrik Lundh 1996-97.
+ * Copyright (c) Secret Labs AB 1997.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * encoder for EPS hex data
+ *
+ * history:
+ * 96-04-19 fl created
+ * 96-06-27 fl don't drop last block of encoded data
+ *
+ * notes:
+ * FIXME: rename to HexEncode.c ??
+ *
+ * Copyright (c) Fredrik Lundh 1996.
+ * Copyright (c) Secret Labs AB 1997.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * encoder for PCX data
+ *
+ * history:
+ * 99-02-07 fl  created
+ *
+ * Copyright (c) Fredrik Lundh 1999.
+ * Copyright (c) Secret Labs AB 1999.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * encoder for Xbm data
+ *
+ * history:
+ * 96-11-01 fl created
+ *
+ * Copyright (c) Fredrik Lundh 1996.
+ * Copyright (c) Secret Labs AB 1997.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * The Python Imaging Library.
+ * $Id$
+ *
+ * encoder for uncompressed GIF data
+ *
+ * history:
+ * 97-01-05 fl created (writes uncompressed data)
+ * 97-08-27 fl fixed off-by-one error in buffer size test
+ * 98-07-09 fl added interlace write support
+ * 99-02-07 fl rewritten, now uses a run-length encoding strategy
+ * 99-02-08 fl improved run-length encoding for long runs
+ * 2020-12-12 rdg Reworked for LZW compression.
+ *
+ * Copyright (c) Secret Labs AB 1997-99.
+ * Copyright (c) Fredrik Lundh 1997.
+ *
+ * See the README file for information on usage and redistribution.
+ */
+
+========================================================================
+
+/*
+ * This implementation is loosely based on the corresponding code in
+ * the IJG JPEG library by Thomas G. Lane.  Original algorithms by
+ * Paul Heckbert and Spencer W. Thomas.
+ *
+ * The IJG JPEG library is copyright (C) 1991-1995, Thomas G. Lane.  */
+
+========================================================================
+
+/*
+ * pyCMS
+ * a Python / PIL interface to the littleCMS ICC Color Management System
+ * Copyright (C) 2002-2003 Kevin Cazabon
+ * kevin@cazabon.com
+ * https://www.cazabon.com
+ * Adapted/reworked for PIL by Fredrik Lundh
+ * Copyright (c) 2009 Fredrik Lundh
+ * Updated to LCMS2
+ * Copyright (c) 2013 Eric Soroos
+ *
+ * pyCMS home page:  https://www.cazabon.com/pyCMS
+ * littleCMS home page:  https://www.littlecms.com
+ * (littleCMS is Copyright (C) 1998-2001 Marti Maria)
+ *
+ * Originally released under LGPL.  Graciously donated to PIL in
+ * March 2009, for distribution under the standard PIL license
+ */
+
+========================================================================
+
+/* Copyright (c) 2010 Oliver Tonnhofer <olt@bogosoft.com>, Omniscale
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+// THE SOFTWARE.
+*/
+
+========================================================================
+
+/* Originally released under LGPL.  Graciously donated to PIL
+   for distribution under the standard PIL license in 2009." */
+
+========================================================================
+
+/* PILusm, a gaussian blur and unsharp masking library for PIL
+   By Kevin Cazabon, copyright 2003
+   kevin_cazabon@hotmail.com
+   kevin@cazabon.com */
+
+========================================================================
+
+/* Released here under PIL license. */
+
+========================================================================
+
+/* Small excerpts from the Tcl / Tk 8.6 headers
+ *
+ * License terms copied from:
+ * https://www.tcl.tk/software/tcltk/license.html
+ * as of 20 May 2016.
+ *
+ * Copyright (c) 1987-1994 The Regents of the University of California.
+ * Copyright (c) 1993-1996 Lucent Technologies.
+ * Copyright (c) 1994-1998 Sun Microsystems, Inc.
+ * Copyright (c) 1998-2000 by Scriptics Corporation.
+ * Copyright (c) 2002 by Kevin B. Kenny.  All rights reserved.
+ *
+ * This software is copyrighted by the Regents of the University
+ * of California, Sun Microsystems, Inc., Scriptics Corporation,
+ * and other parties. The following terms apply to all files
+ * associated with the software unless explicitly disclaimed in
+ * individual files.
+ *
+ * The authors hereby grant permission to use, copy, modify,
+ * distribute, and license this software and its documentation
+ * for any purpose, provided that existing copyright notices are
+ * retained in all copies and that this notice is included
+ * verbatim in any distributions. No written agreement, license,
+ * or royalty fee is required for any of the authorized uses.
+ * Modifications to this software may be copyrighted by their
+ * authors and need not follow the licensing terms described
+ * here, provided that the new terms are clearly indicated on
+ * the first page of each file where they apply.
+ *
+ * IN NO EVENT SHALL THE AUTHORS OR DISTRIBUTORS BE LIABLE TO
+ * ANY PARTY FOR DIRECT, INDIRECT, SPECIAL, INCIDENTAL, OR
+ * CONSEQUENTIAL DAMAGES ARISING OUT OF THE USE OF THIS
+ * SOFTWARE, ITS DOCUMENTATION, OR ANY DERIVATIVES THEREOF, EVEN
+ * IF THE AUTHORS HAVE BEEN ADVISED OF THE POSSIBILITY OF SUCH
+ * DAMAGE.
+ *
+ * THE AUTHORS AND DISTRIBUTORS SPECIFICALLY DISCLAIM ANY
+ * WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+ * WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE, AND NON-INFRINGEMENT. THIS SOFTWARE IS PROVIDED ON
+ * AN "AS IS" BASIS, AND THE AUTHORS AND DISTRIBUTORS HAVE NO
+ * OBLIGATION TO PROVIDE MAINTENANCE, SUPPORT, UPDATES,
+ * ENHANCEMENTS, OR MODIFICATIONS.
+ *
+ * GOVERNMENT USE: If you are acquiring this software on behalf
+ * of the U.S. government, the Government shall have only
+ * "Restricted Rights" in the software and related documentation
+ * as defined in the Federal Acquisition Regulations (FARs) in
+ * Clause 52.227.19 (c) (2). If you are acquiring the software
+ * on behalf of the Department of Defense, the software shall be
+ * classified as "Commercial Computer Software" and the
+ * Government shall have only "Restricted Rights" as defined in
+ * Clause 252.227-7013 (c) (1) of DFARs. Notwithstanding the
+ * foregoing, the authors grant the U.S. Government and others
+ * acting in its behalf permission to use and distribute the
+ * software in accordance with the terms specified in this
+ * license
+ */
+
+========================================================================
+
+// Apache Arrow
+// Copyright 2016-2026 The Apache Software Foundation
+//
+// This product includes software developed at
+// The Apache Software Foundation (http://www.apache.org/).
+//
+// The Arrow C data interface structure definitions below are from the
+// Apache Arrow project:
+// https://arrow.apache.org/docs/format/CDataInterface.html#structure-definitions
+//
+// Changes made by Pillow: the definitions were reformatted, and the
+// <stdint.h> and <assert.h> includes were added.
+
+========================================================================
+
+// Header file providing new C API functions to old Python versions.
+// Python 3.6 or newer is required.
+//
+// File distributed under the Zero Clause BSD (0BSD) license.
+// Copyright Contributors to the pythoncapi_compat project.
+//
+// Homepage:
+// https://github.com/python/pythoncapi_compat
+//
+// Latest version:
+// https://raw.githubusercontent.com/python/pythoncapi-compat/main/pythoncapi_compat.h
+//
+// This file was vendored from the following commit:
+// https://github.com/python/pythoncapi-compat/commit/b4cf22061a629428ceb19927f903732b8c20ef87
+//
+// SPDX-License-Identifier: 0BSD
+
+========================================================================
+
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+========================================================================
+
+The MIT License (MIT)
+
+Copyright © 2015 Information Technology Authority (ITA) <foss@ita.gov.om>
+Copyright © 2016-2026 Khaled Hosny <khaled@aliftype.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+========================================================================
+
+The Python Imaging Library (PIL) is
+
+    Copyright © 1997-2011 by Secret Labs AB
+    Copyright © 1995-2011 by Fredrik Lundh and contributors
+
+Pillow is the friendly PIL fork. It is
+
+    Copyright © 2010 by Jeffrey 'Alex' Clark and contributors
+
+Like PIL, Pillow is licensed under the open source MIT-CMU License:
+
+By obtaining, using, and/or copying this software and/or its associated
+documentation, you agree that you have read, understood, and will comply
+with the following terms and conditions:
+
+Permission to use, copy, modify and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
+provided that the above copyright notice appears in all copies, and that
+both that copyright notice and this permission notice appear in supporting
+documentation, and that the name of Secret Labs AB or the author not be
+used in advertising or publicity pertaining to distribution of the software
+without specific, written prior permission.
+
+SECRET LABS AB AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS
+SOFTWARE, INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS.
+IN NO EVENT SHALL SECRET LABS AB OR THE AUTHOR BE LIABLE FOR ANY SPECIAL,
+INDIRECT OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE
+OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.

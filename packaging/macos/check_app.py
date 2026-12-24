@@ -1,7 +1,8 @@
-"""Fail if the app carries something it should not: a library twice, one that
-nothing loads, a folder of the build Mac, a Python package without its license
-or that only builds the app, or more megabytes than expected. Run it with the
-Python that built the app.
+"""Fail if the app has something it should not (a library twice, one that
+nothing loads, the name of a folder of the build Mac, a Python package that only
+builds the app, more megabytes than expected) or lacks a license: that of a
+Python package, or a notice in the source of its Python code. Run it with the
+Python that built the app: the source is read from that Python's folders.
 Python code is compressed in the app's program and not searched for folders.
 
     python check_app.py APP [--runs-on VERSION] [--image DMG]
@@ -21,7 +22,8 @@ from importlib.metadata import packages_distributions
 from pathlib import Path
 
 import nativefiles
-from licenses import BUILD_TOOLS
+import source_notices
+from licenses import BUILD_TOOLS, LICENSES
 from slim_app import OPENED
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,8 +31,6 @@ ROOT = Path(__file__).resolve().parents[2]
 LARGEST_APP_MB = 285
 LARGEST_IMAGE_MB = 112
 LARGEST_COPY = 100_000  # bytes; smaller files may repeat
-# Others' texts and build recipes: not checked for leftovers or repeated files
-LICENSES = Path("Contents/Resources/Licenses")
 # Folders of the Mac that built the app
 PRIVATE_PATHS = (b"/private/tmp/", b"/Volumes/", bytes(ROOT), bytes(Path.home()))
 LEFTOVERS = re.compile(
@@ -82,6 +82,7 @@ def problems(app: Path, runs_on: tuple[int, int] | None = None) -> list[str]:
     contents = defaultdict(list)
     for path in sorted([app, *app.rglob("*")]):
         name = str(path.relative_to(app))
+        # others' texts and build recipes can have such names, and repeat
         ours = LICENSES not in Path(name).parents
         if ours and LEFTOVERS.match(path.name):
             found.append(f"left over from the build: {name}")
@@ -108,18 +109,11 @@ def problems(app: Path, runs_on: tuple[int, int] | None = None) -> list[str]:
 
 def python_modules(app: Path) -> set[str]:
     """The top-level Python modules and packages in the app."""
-    from PyInstaller.archive.readers import CArchiveReader  # not for the tests
-
-    contents = app / "Contents"
-    program = CArchiveReader(str(next((contents / "MacOS").iterdir())))
-    archives = [name for name in program.toc if name.endswith(".pyz")]
-    modules = {
-        name.split(".")[0]
-        for archive in archives
-        for name in program.open_embedded_archive(archive).toc
-    }
+    modules = {name.split(".")[0] for name in source_notices.modules(app)}
     files = (
-        path for f in ("Frameworks", "Resources") for path in (contents / f).iterdir()
+        path
+        for folder in ("Frameworks", "Resources")
+        for path in (app / "Contents" / folder).iterdir()
     )
     return modules | {path.name.split(".")[0] for path in files} & set(
         packages_distributions()
@@ -175,6 +169,7 @@ def main() -> None:
     args = parser.parse_args()
     app = args.app.resolve()
     found = problems(app, args.runs_on) + unlicensed(app, python_modules(app))
+    found += source_notices.missing(app, source_notices.in_app(app))
     found += too_large(app, args.image)
     if found:
         sys.exit("\n".join(found))

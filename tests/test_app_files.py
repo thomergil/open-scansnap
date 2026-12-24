@@ -16,6 +16,7 @@ sys.path.insert(0, str(PACKAGING))
 import check_app
 import nativefiles
 import slim_app
+import source_notices
 
 from openscansnap import bundle
 
@@ -301,6 +302,22 @@ class AppFilesTest(unittest.TestCase):
                     self.assertEqual(
                         check_app.unlicensed(self.app, fine | {module}), [message]
                     )
+
+    def test_a_missing_notice_stops_the_build(self):
+        with (
+            mock.patch.multiple(
+                check_app,
+                problems=lambda *_: [],
+                python_modules=lambda _: set(),
+                too_large=lambda *_: [],
+            ),
+            mock.patch.object(
+                source_notices, "in_app", return_value={"# Copyright 2001 A": ["a"]}
+            ),
+            mock.patch.object(sys, "argv", ["check_app.py", str(self.app)]),
+            self.assertRaisesRegex(SystemExit, "^no license notice of a$"),
+        ):
+            check_app.main()
 
     def test_no_app(self):
         shutil.rmtree(self.app)

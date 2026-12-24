@@ -61,8 +61,8 @@ out meanwhile, wait for the download and repeat the Conda block.
 
 ### Restore Wi-Fi support on a fresh checkout
 
-Skip this if the local SANE checkout already has the Wi-Fi changes. Mount the
-verified Open ScanSnap 0.1.7 DMG, then run the following from the repo root
+Skip this if the local SANE checkout already has the Wi-Fi changes. Download and
+mount the DMG of the latest release, then run the following from the repo root
 before building the development dependencies. The app contains the exact
 GPL source patch and records its base revision in the license notice.
 
@@ -230,6 +230,7 @@ CONDA_PREFIX="$prefix" ICON="$output/Open ScanSnap.icns" LICENSES="$output/Licen
 ditto "$sparkle/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
 "$py" packaging/macos/slim_app.py "$app" --private-path "$root"
 "$py" packaging/macos/conda_licenses.py "$prefix" "$app"
+"$py" packaging/macos/source_notices.py "$app"
 "$py" packaging/macos/check_app.py "$app" --runs-on 13.0
 codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict "$app"
@@ -254,9 +255,20 @@ differently.
 `check_app.py` fails if a library is in the app twice or nothing loads it, if a
 native file needs a newer macOS or a file the app lacks, if a file names a
 folder of this Mac or cannot be read by its other users, if a Python package has
-no license in the app or only builds it (PyInstaller is under the GPL), and if
-the app or its disk image outgrew `LARGEST_APP_MB` or `LARGEST_IMAGE_MB`. Fix the cause; never
-leave the check out. Raise a limit only for something the app needs.
+no license in the app or only builds it (PyInstaller is under the GPL), if a
+license notice in the source of the app's Python code is not in the app, and if
+the app or its disk image outgrew `LARGEST_APP_MB` or `LARGEST_IMAGE_MB`. Fix
+the cause; never leave the check out. Raise a limit only for something the app needs.
+
+`conda_licenses.py` stops when `packaging/macos/licenses/native/` has no notices
+for the version of a native package: its pin has changed. Then correct the
+versions in `HEADERS` in `native_notices.py`: the recipes of pikepdf and SciPy
+name nanobind's and Pythran's, and robin-map's commit is that of nanobind's
+submodule `ext/robin_map`. Run
+`"$py" packaging/macos/native_notices.py "$prefix" "$candidate"`, commit the
+script and the new texts, and start the release over. If the package is new and
+its other licenses cover its native code, add it to `COVERED` in
+`conda_licenses.py` instead.
 
 ## Sign with Developer ID
 

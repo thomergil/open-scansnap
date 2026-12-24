@@ -26,6 +26,9 @@ VENDORED = Path(__file__).with_name("licenses")
 SANE = ROOT / "sane-backends"
 SANE_UPSTREAM = "https://gitlab.com/sane-project/backends"
 SANE_BASE = "dd28be84d55fa8551f661cbe57d11fb44e4050eb"  # the commit we changed
+# In the app: this script's folder, and the file that source_notices.py adds
+LICENSES = Path("Contents/Resources/Licenses")
+SOURCE_NOTICES = "python-source-notices.txt"
 LICENSE_FILE = re.compile(r"^(LICEN[CS]E|COPYING|COPYRIGHT|NOTICE)", re.IGNORECASE)
 CODE_SUFFIXES = {".py", ".pyc", ".so", ".dylib"}  # e.g. pyobjc's copying module
 
@@ -33,7 +36,7 @@ CODE_SUFFIXES = {".py", ".pyc", ".so", ".dylib"}  # e.g. pyobjc's copying module
 # In a wheel's folder here: the licenses of the Rust crates compiled into it
 CRATES = "rust-crates.txt"
 # These build the app and must not be in it; PyInstaller is under the GPL, with
-# an exception for only the bootloader it puts in every app
+# an exception for only the bootloader and loader modules it puts in every app
 BUILD_TOOLS = ("PyInstaller", "altgraph", "macholib")
 # Of requirements.txt, but nothing in the app imports them
 NOT_IN_APP = {"imageio", "networkx", "tifffile"}
@@ -45,8 +48,9 @@ def is_license(path) -> bool:
 
 REQUIREMENT = re.compile(r"^([A-Za-z0-9_.-]+)==")
 # LGPL Python modules: the app stores them as plain .py files (not in
-# PyInstaller's archive), so a user can replace them as the LGPL requires
-REPLACEABLE_MODULES = ("img2pdf", "fpdf")  # fpdf is fpdf2's module
+# PyInstaller's archive), so a user can replace them as the LGPL requires.
+# fpdf is fpdf2's module; arc has code adapted from Blink
+REPLACEABLE_MODULES = ("img2pdf", "fpdf", "fontTools.svgLib.path.arc")
 
 
 MPL_SOURCES = {"ocrmypdf": "ocrmypdf/OCRmyPDF", "pikepdf": "pikepdf/pikepdf"}
@@ -308,9 +312,13 @@ def main(
         "",
         *[f"- {name}: {kind}" for name, kind in python],
         "",
-        "pyinstaller is only its bootloader, which its license lets every app carry.",
+        "The copyright and license notices in the Python source of these packages and of",
+        f"Python itself are in {SOURCE_NOTICES}.",
         "",
-        f"The LGPL modules {' and '.join(REPLACEABLE_MODULES)} (from fpdf2) are plain Python files in the",
+        "Of pyinstaller, the app has the bootloader and loader modules, which its license",
+        "lets every app carry, and run-time hooks under the Apache License 2.0.",
+        "",
+        f"The LGPL modules {', '.join(REPLACEABLE_MODULES)} are plain Python files in the",
         "app's Contents/Resources folder, so you can replace them.",
         "",
         "ocrmypdf and pikepdf are under the Mozilla Public License 2.0. Their source:",
@@ -319,11 +327,12 @@ def main(
             for name, project in MPL_SOURCES.items()
         ),
         "",
-        "Compiled into these packages, with their licenses in the same folders: libxml2,",
-        "libxslt and GNU libiconv (LGPL-2.1-or-later) in lxml, HarfBuzz in uharfbuzz,",
+        "Compiled into these packages, with their licenses in the same folders: GNU",
+        "libiconv (LGPL-2.1-or-later), libxml2 and libxslt in lxml, HarfBuzz in uharfbuzz,",
         "PDFium in pypdfium2, OpenSSL (Apache-2.0) in cryptography, and Rust crates in",
         f"cryptography, pydantic-core and rpds-py ({CRATES}). ocrmypdf carries the font",
-        "Noto Sans under the SIL Open Font License. Source of the parts of lxml:",
+        "Noto Sans under the SIL Open Font License and the font Occulta under the Apache",
+        "License 2.0. Source of the parts of lxml:",
         *lxml_sources(),
         "",
         "This software is based in part on the work of the Independent JPEG Group.",

@@ -1,0 +1,2755 @@
+Notices in the source of sparkle 2.10.1
+
+https://github.com/sparkle-project/Sparkle/archive/refs/tags/2.10.1.tar.gz
+
+========================================================================
+
+/*
+ *  bspatch.h
+ *  Sparkle
+ *
+ *  Created by Andy Matuschak on 1/11/10.
+ *  Copyright 2010 Andy Matuschak. All rights reserved.
+ *
+ */
+
+========================================================================
+
+/*
+ * sais.c for sais-lite
+ * Copyright (c) 2008-2010 Yuta Mori All Rights Reserved.
+ *
+ * Permission is hereby granted, free of charge, to any person
+ * obtaining a copy of this software and associated documentation
+ * files (the "Software"), to deal in the Software without
+ * restriction, including without limitation the rights to use,
+ * copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following
+ * conditions:
+ *
+ * The above copyright notice and this permission notice shall be
+ * included in all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+ * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+ * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+ * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+ * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+ * OTHER DEALINGS IN THE SOFTWARE.
+ */
+
+========================================================================
+
+/*
+ * sais.h for sais-lite
+ * Copyright (c) 2008-2010 Yuta Mori All Rights Reserved.
+ *
+ * Permission is hereby granted, free of charge, to any person
+ * obtaining a copy of this software and associated documentation
+ * files (the "Software"), to deal in the Software without
+ * restriction, including without limitation the rights to use,
+ * copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following
+ * conditions:
+ *
+ * The above copyright notice and this permission notice shall be
+ * included in all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+ * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+ * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+ * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+ * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+ * OTHER DEALINGS IN THE SOFTWARE.
+ */
+
+========================================================================
+
+/*-
+ * Copyright 2003 - 2005 Colin Percival
+ * All rights reserved
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted providing that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
+ * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+ * WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
+ * DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+ * STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING
+ * IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ */
+
+========================================================================
+
+/*-
+ * Copyright 2003-2005 Colin Percival
+ * All rights reserved
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted providing that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
+ * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+ * WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
+ * DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+ * STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING
+ * IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ */
+
+========================================================================
+
+//
+//  AgentConnection.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 7/17/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  AgentConnection.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 7/17/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  AppInstaller.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/7/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  AppInstaller.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/7/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  AppKitPrevention.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 1/17/17.
+//  Copyright © 2017 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  InstallerProgressAppController.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 4/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  InstallerProgressAppController.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 4/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  InstallerProgressDelegate.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 4/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUAppcastItemState.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 5/31/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUAppcastItemState.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 5/31/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUAppcastItemStateResolver+Private.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 6/20/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUAppcastItemStateResolver.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 5/31/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUAppcastItemStateResolver.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 5/31/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUAppcastSigningValidationStatus.h
+//  Sparkle
+//
+//  Created on 12/30/25.
+//  Copyright © 2025 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUAutomaticUpdateDriver.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/18/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUAutomaticUpdateDriver.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/18/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUBasicUpdateDriver.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/18/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUBasicUpdateDriver.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/18/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUCoreBasedUpdateDriver.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/18/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUCoreBasedUpdateDriver.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/18/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUDeltaArchive.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 12/29/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUDeltaArchive.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 12/29/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUDeltaArchiveProtocol.h
+//  Autoupdate
+//
+//  Created by Mayur Pawashe on 12/28/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUDeltaCompressionMode.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 1/3/22.
+//  Copyright © 2022 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUDownloadData.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 8/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUDownloadData.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 8/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUDownloadDataPrivate.h
+//  SPUDownloadDataPrivate
+//
+//  Created by Mayur Pawashe on 8/13/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUDownloadDriver.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/15/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUDownloadDriver.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/15/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUDownloadedUpdate.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 1/8/17.
+//  Copyright © 2017 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUDownloadedUpdate.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 1/8/17.
+//  Copyright © 2017 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUDownloader.h
+//  Downloader
+//
+//  Created by Mayur Pawashe on 4/1/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUDownloader.m
+//  Downloader
+//
+//  Created by Mayur Pawashe on 4/1/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUDownloaderDelegate.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 4/1/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUDownloaderProtocol.h
+//  PersistentDownloader
+//
+//  Created by Mayur Pawashe on 4/1/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUExtractSignedFeed.h
+//  Sparkle
+//
+//  Created on 12/25/25.
+//  Copyright © 2025 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUExtractSignedFeed.m
+//  Sparkle
+//
+//  Created on 12/25/25.
+//  Copyright © 2025 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUGentleUserDriverReminders.h
+//  Sparkle
+//
+//  Copyright © 2022 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUInformationalUpdate.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 1/8/17.
+//  Copyright © 2017 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUInformationalUpdate.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 1/8/17.
+//  Copyright © 2017 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUInstallationInfo.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 4/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUInstallationInfo.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 4/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUInstallationInputData.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/24/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUInstallationInputData.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/24/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUInstallationType.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 7/24/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUInstallerAgentProtocol.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 7/17/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUInstallerDriver.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/17/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUInstallerDriver.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/17/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUMessageTypes.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/11/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUMessageTypes.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/11/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUNoUpdateFoundInfo.h
+//  Sparkle
+//
+//  Created on 2/18/23.
+//  Copyright © 2023 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUNoUpdateFoundInfo.m
+//  Sparkle
+//
+//  Created on 2/18/23.
+//  Copyright © 2023 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUProbeInstallStatus.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/20/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUProbeInstallStatus.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/20/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUProbingUpdateDriver.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/18/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUProbingUpdateDriver.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/18/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUResumableUpdate.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 7/18/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUScheduledUpdateDriver.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/15/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUScheduledUpdateDriver.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/15/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUSecureCoding.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/24/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUSecureCoding.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/24/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUSkippedUpdate.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 5/8/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUSkippedUpdate.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 5/8/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUSparkleDeltaArchive.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 12/30/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUSparkleDeltaArchive.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 12/30/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUStandardUpdaterController.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 2/28/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUStandardUpdaterController.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 2/28/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUStandardUserDriver+Private.h
+//  Sparkle
+//
+//  Copyright © 2022 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUStandardUserDriver.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 2/14/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUStandardUserDriver.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 2/14/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUStandardUserDriverDelegate.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/3/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUStandardVersionDisplay.h
+//  Sparkle
+//
+//  Created on 2/18/23.
+//  Copyright © 2023 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUStandardVersionDisplay.m
+//  Sparkle
+//
+//  Created on 2/18/23.
+//  Copyright © 2023 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUUIBasedUpdateDriver.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/18/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUUIBasedUpdateDriver.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/18/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUUpdateCheck.h
+//  SPUUpdateCheck
+//
+//  Created by Mayur Pawashe on 8/28/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUUpdateDriver.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/15/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUUpdatePermissionRequest.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 8/14/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUUpdatePermissionRequest.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 8/14/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUUpdater.h
+//  Sparkle
+//
+//  Created by Andy Matuschak on 1/4/06.
+//  Copyright 2006 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUUpdater.m
+//  Sparkle
+//
+//  Created by Andy Matuschak on 1/4/06.
+//  Copyright 2006 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUUpdaterCycle.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 6/11/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUUpdaterCycle.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 6/11/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUUpdaterDelegate.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 8/12/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUUpdaterSettings+Debug.h
+//  Sparkle
+//
+//  Created on 11/16/25.
+//  Copyright © 2025 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUUpdaterSettings.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/27/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUUpdaterSettings.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/27/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUUpdaterTimer.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 8/12/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUUpdaterTimer.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 8/12/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUUserAgent+Private.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 11/12/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUUserAgent+Private.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 11/12/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUUserDriver.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 2/14/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUUserInitiatedUpdateDriver.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/18/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUUserInitiatedUpdateDriver.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/18/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUUserUpdateState+Private.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 5/9/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUUserUpdateState.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 2/29/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUUserUpdateState.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 5/9/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUVerifierInformation.h
+//  Autoupdate
+//
+//  Copyright © 2023 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUVerifierInformation.m
+//  Autoupdate
+//
+//  Copyright © 2023 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUXPCServiceInfo.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 4/17/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUXarDeltaArchive.h
+//  Autoupdate
+//
+//  Created by Mayur Pawashe on 12/28/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SPUXarDeltaArchive.m
+//  Autoupdate
+//
+//  Created by Mayur Pawashe on 12/28/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUAdHocCodeSigning.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/4/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUAdHocCodeSigning.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/4/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUAppcast+Private.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 4/30/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUAppcast.h
+//  Sparkle
+//
+//  Created by Andy Matuschak on 3/12/06.
+//  Copyright 2006 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUAppcast.m
+//  Sparkle
+//
+//  Created by Andy Matuschak on 3/12/06.
+//  Copyright 2006 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUAppcastDriver.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/17/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUAppcastDriver.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/17/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUAppcastItem+Private.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 4/30/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUAppcastItem.h
+//  Sparkle
+//
+//  Created by Andy Matuschak on 3/12/06.
+//  Copyright 2006 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUAppcastItem.m
+//  Sparkle
+//
+//  Created by Andy Matuschak on 3/12/06.
+//  Copyright 2006 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUApplicationInfo.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 2/28/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUApplicationInfo.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 2/28/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUBinaryDeltaApply.h
+//  Sparkle
+//
+//  Created by Mark Rowe on 2009-06-01.
+//  Copyright 2009 Mark Rowe. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUBinaryDeltaApply.m
+//  Sparkle
+//
+//  Created by Mark Rowe on 2009-06-01.
+//  Copyright 2009 Mark Rowe. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUBinaryDeltaCommon.h
+//  Sparkle
+//
+//  Created by Mark Rowe on 2009-06-01.
+//  Copyright 2009 Mark Rowe. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUBinaryDeltaCommon.m
+//  Sparkle
+//
+//  Created by Mark Rowe on 2009-06-01.
+//  Copyright 2009 Mark Rowe. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUBinaryDeltaCreate.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 4/9/15.
+//  Copyright (c) 2015 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUBinaryDeltaUnarchiver.h
+//  Sparkle
+//
+//  Created by Mark Rowe on 2009-06-03.
+//  Copyright 2009 Mark Rowe. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUBinaryDeltaUnarchiver.m
+//  Sparkle
+//
+//  Created by Mark Rowe on 2009-06-03.
+//  Copyright 2009 Mark Rowe. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUCommandLineDriver.h
+//  sparkle-cli
+//
+//  Created by Mayur Pawashe on 4/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUCommandLineDriver.m
+//  sparkle-cli
+//
+//  Created by Mayur Pawashe on 4/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUCommandLineUserDriver.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 4/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUCommandLineUserDriver.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 4/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUConstants.h
+//  Sparkle
+//
+//  Created by Andy Matuschak on 3/16/06.
+//  Copyright 2006 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUConstants.m
+//  Sparkle
+//
+//  Created by Andy Matuschak on 3/16/06.
+//  Copyright 2006 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUDSAVerifier.m
+//  Sparkle
+//
+//  Created by Andy Matuschak on 3/16/06.
+//  Copyright 2006 Andy Matuschak. All rights reserved.
+//
+//  Includes code by Zach Waldowski on 10/18/13.
+//  Copyright 2014 Big Nerd Ranch. Licensed under MIT.
+//
+//  Includes code from Plop by Mark Hamlin.
+//  Copyright 2011 Mark Hamlin. Licensed under BSD.
+//
+
+========================================================================
+
+//
+//  SUDiskImageUnarchiver.h
+//  Sparkle
+//
+//  Created by Andy Matuschak on 6/16/08.
+//  Copyright 2008 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUDiskImageUnarchiver.m
+//  Sparkle
+//
+//  Created by Andy Matuschak on 6/16/08.
+//  Copyright 2008 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUErrors.h
+//  Sparkle
+//
+//  Created by C.W. Betts on 10/13/14.
+//  Copyright (c) 2014 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUExport.h
+//  Sparkle
+//
+//  Created by Jake Petroules on 2014-08-23.
+//  Copyright (c) 2014 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUFileManager.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 7/18/15.
+//  Copyright (c) 2015 zgcoder. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUFileManager.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 7/18/15.
+//  Copyright (c) 2015 zgcoder. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUFlatPackageUnarchiver.h
+//  Autoupdate
+//
+//  Created by Mayur Pawashe on 1/30/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUFlatPackageUnarchiver.m
+//  Autoupdate
+//
+//  Created by Mayur Pawashe on 1/30/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUGuidedPackageInstaller.h
+//  Sparkle
+//
+//  Created by Graham Miln on 14/05/2010.
+//  Copyright 2010 Dragon Systems Software Limited. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUGuidedPackageInstaller.m
+//  Sparkle
+//
+//  Created by Graham Miln on 14/05/2010.
+//  Copyright 2010 Dragon Systems Software Limited. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUHost.h
+//  Sparkle
+//
+//  Copyright 2008 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUHost.m
+//  Sparkle
+//
+//  Copyright 2008 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUInstallUpdateViewController.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/5/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUInstallUpdateViewController.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/5/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUInstaller.h
+//  Sparkle
+//
+//  Created by Andy Matuschak on 4/10/08.
+//  Copyright 2008 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUInstaller.m
+//  Sparkle
+//
+//  Created by Andy Matuschak on 4/10/08.
+//  Copyright 2008 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUInstallerAgentInitiationProtocol.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 7/17/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUInstallerCommunicationProtocol.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 7/9/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUInstallerConnection.h
+//  InstallerConnection
+//
+//  Created by Mayur Pawashe on 7/9/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUInstallerConnection.m
+//  InstallerConnection
+//
+//  Created by Mayur Pawashe on 7/9/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUInstallerConnectionProtocol.h
+//  InstallerConnection
+//
+//  Created by Mayur Pawashe on 7/9/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUInstallerLauncher+Private.h
+//  SUInstallerLauncher+Private
+//
+//  Created by Mayur Pawashe on 8/21/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUInstallerLauncher.h
+//  InstallerLauncher
+//
+//  Created by Mayur Pawashe on 4/1/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUInstallerLauncher.m
+//  InstallerLauncher
+//
+//  Created by Mayur Pawashe on 4/1/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUInstallerLauncherProtocol.h
+//  InstallerLauncher
+//
+//  Created by Mayur Pawashe on 4/1/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUInstallerLauncherStatus.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 7/18/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUInstallerProtocol.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 12/26/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUInstallerProtocol.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/12/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUInstallerStatus.h
+//  InstallerStatus
+//
+//  Created by Mayur Pawashe on 7/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUInstallerStatus.m
+//  InstallerStatus
+//
+//  Created by Mayur Pawashe on 7/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUInstallerStatusProtocol.h
+//  InstallerStatus
+//
+//  Created by Mayur Pawashe on 7/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SULegacyWebView.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 12/30/20.
+//  Copyright © 2020 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SULegacyWebView.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 12/30/20.
+//  Copyright © 2020 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SULocalCacheDirectory.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 6/23/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SULocalCacheDirectory.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 6/23/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SULocalizations.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 2/28/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SULog+NSError.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/19/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SULog+NSError.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/19/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SULog.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 5/18/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SULog.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 5/18/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUNormalization.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/26/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUNormalization.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/26/21.
+//  Copyright © 2021 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUOperatingSystem.h
+//  Sparkle
+//
+//  Copyright © 2015 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUOperatingSystem.m
+//  Sparkle
+//
+//  Copyright © 2015 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUPhasedUpdateGroupInfo.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 01/24/21.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUPhasedUpdateGroupInfo.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 01/24/21.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUPipedUnarchiver.h
+//  Sparkle
+//
+//  Created by Andy Matuschak on 6/16/08.
+//  Copyright 2008 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUPipedUnarchiver.m
+//  Sparkle
+//
+//  Created by Andy Matuschak on 6/16/08.
+//  Copyright 2008 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUPlainInstaller.h
+//  Sparkle
+//
+//  Created by Andy Matuschak on 4/10/08.
+//  Copyright 2008 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUPlainInstaller.m
+//  Sparkle
+//
+//  Created by Andy Matuschak on 4/10/08.
+//  Copyright 2008 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUPopUpTitlebarUserDriver.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/5/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUPopUpTitlebarUserDriver.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/5/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUReleaseNotesCommon.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 12/31/20.
+//  Copyright © 2020 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUReleaseNotesCommon.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 12/31/20.
+//  Copyright © 2020 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUReleaseNotesView.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 12/30/20.
+//  Copyright © 2020 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUSignatureVerifier.h
+//  Sparkle
+//
+//  Created by Andy Matuschak on 3/16/06.
+//  Copyright 2006 Andy Matuschak. All rights reserved.
+//
+//  Includes code by Zach Waldowski on 10/18/13.
+//  Copyright 2014 Big Nerd Ranch. Licensed under MIT.
+//
+//  Includes code from Plop by Mark Hamlin.
+//  Copyright 2011 Mark Hamlin. Licensed under BSD.
+//
+
+========================================================================
+
+//
+//  SUSignatures.h
+//  Sparkle
+//
+//  Created by Kornel on 15/09/2018.
+//  Copyright © 2018 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUSignatures.m
+//  Sparkle
+//
+//  Created by Kornel on 15/09/2018.
+//  Copyright © 2018 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUStandardVersionComparator.h
+//  Sparkle
+//
+//  Created by Andy Matuschak on 12/21/07.
+//  Copyright 2007 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUStandardVersionComparator.m
+//  Sparkle
+//
+//  Created by Andy Matuschak on 12/21/07.
+//  Copyright 2007 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUStatusController.h
+//  Sparkle
+//
+//  Created by Andy Matuschak on 3/14/06.
+//  Copyright 2006 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUStatusController.m
+//  Sparkle
+//
+//  Created by Andy Matuschak on 3/14/06.
+//  Copyright 2006 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUStatusInfoProtocol.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 7/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUSystemProfiler.h
+//  Sparkle
+//
+//  Created by Andy Matuschak on 12/22/07.
+//  Copyright 2007 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUSystemProfiler.m
+//  Sparkle
+//
+//  Created by Andy Matuschak on 12/22/07.
+//  Copyright 2007 Andy Matuschak. All rights reserved.
+//  Adapted from Sparkle+, by Tom Harrington.
+//
+
+========================================================================
+
+//
+//  SUTestApplicationDelegate.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 7/25/15.
+//  Copyright (c) 2015 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUTestApplicationDelegate.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 7/25/15.
+//  Copyright (c) 2015 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUTestWebServer.h
+//  Sparkle
+//
+//  Created by Kevin Wojniak on 10/8/15.
+//  Copyright © 2015 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUTestWebServer.m
+//  Sparkle
+//
+//  Created by Kevin Wojniak on 10/8/15.
+//  Copyright © 2015 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUTextViewReleaseNotesView.h
+//  Sparkle
+//
+//  Created on 9/11/22.
+//  Copyright © 2022 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUTextViewReleaseNotesView.m
+//  Sparkle
+//
+//  Created on 9/11/22.
+//  Copyright © 2022 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUTouchBarButtonGroup.h
+//  Sparkle
+//
+//  Created by Yuxin Wang on 05/01/2017.
+//  Copyright © 2017 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUTouchBarButtonGroup.m
+//  Sparkle
+//
+//  Created by Yuxin Wang on 05/01/2017.
+//  Copyright © 2017 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUUnarchiver.h
+//  Sparkle
+//
+//  Created by Andy Matuschak on 3/16/06.
+//  Copyright 2006 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUUnarchiver.m
+//  Sparkle
+//
+//  Created by Andy Matuschak on 3/16/06.
+//  Copyright 2006 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUUnarchiverNotifier.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 12/21/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUUnarchiverNotifier.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 12/21/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUUnarchiverProtocol.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/26/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUUpdateAlert.h
+//  Sparkle
+//
+//  Created by Andy Matuschak on 3/12/06.
+//  Copyright 2006 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUUpdateAlert.m
+//  Sparkle
+//
+//  Created by Andy Matuschak on 3/12/06.
+//  Copyright 2006 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUUpdatePermissionPrompt.h
+//  Sparkle
+//
+//  Created by Andy Matuschak on 1/24/08.
+//  Copyright 2008 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUUpdatePermissionPrompt.m
+//  Sparkle
+//
+//  Created by Andy Matuschak on 1/24/08.
+//  Copyright 2008 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUUpdatePermissionResponse.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 2/8/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUUpdatePermissionResponse.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 2/8/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUUpdateSettingsWindowController.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 7/25/15.
+//  Copyright (c) 2015 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUUpdateSettingsWindowController.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 7/25/15.
+//  Copyright (c) 2015 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUUpdateValidator.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 12/3/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUUpdateValidator.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 12/3/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUUpdater.h
+//  Sparkle
+//
+//  Created by Andy Matuschak on 1/4/06.
+//  Copyright 2006 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUUpdater.m
+//  Sparkle
+//
+//  Created by Andy Matuschak on 1/4/06.
+//  Copyright 2006 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUUpdaterDelegate.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/12/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUVersionComparisonProtocol.h
+//  Sparkle
+//
+//  Created by Andy Matuschak on 12/21/07.
+//  Copyright 2007 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUVersionDisplayProtocol.h
+//  EyeTV
+//
+//  Created by Uli Kusterer on 08.12.09.
+//  Copyright 2009 Elgato Systems GmbH. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUWKWebView.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 12/30/20.
+//  Copyright © 2020 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUWKWebView.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 12/30/20.
+//  Copyright © 2020 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUXPCInstallerConnection.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 7/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUXPCInstallerConnection.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 7/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUXPCInstallerStatus.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 7/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUXPCInstallerStatus.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 7/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  SUXPCServiceInfo.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 4/17/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  ShowInstallerProgress.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 4/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  ShowInstallerProgress.m
+//  Installer Progress
+//
+//  Created by Mayur Pawashe on 4/7/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  Sparkle.h
+//  Sparkle
+//
+//  Created by Andy Matuschak on 3/16/06. (Modified by CDHW on 23/12/07)
+//  Copyright 2006 Andy Matuschak. All rights reserved.
+//
+
+========================================================================
+
+//
+//  StatusInfo.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 7/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  StatusInfo.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 7/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  TerminationListener.h
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/7/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  TerminationListener.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 3/7/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  TestAppHelper.h
+//  TestAppHelper
+//
+//  Created by Mayur Pawashe on 3/2/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  TestAppHelper.m
+//  TestAppHelper
+//
+//  Created by Mayur Pawashe on 3/2/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  TestAppHelperProtocol.h
+//  TestAppHelper
+//
+//  Created by Mayur Pawashe on 3/2/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  main.m
+//  InstallerConnection
+//
+//  Created by Mayur Pawashe on 7/9/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  main.m
+//  InstallerLauncher
+//
+//  Created by Mayur Pawashe on 4/1/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  main.m
+//  InstallerStatus
+//
+//  Created by Mayur Pawashe on 7/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  main.m
+//  PersistentDownloader
+//
+//  Created by Mayur Pawashe on 4/1/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  main.m
+//  Sparkle
+//
+//  Created by Andy Matuschak on 3/12/06.
+//  Copyright Andy Matuschak 2006. All rights reserved.
+//
+
+========================================================================
+
+//
+//  main.m
+//  Sparkle
+//
+//  Created by Mayur Pawashe on 4/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  main.m
+//  TestAppHelper
+//
+//  Created by Mayur Pawashe on 3/2/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+//
+//  main.m
+//  sparkle-cli
+//
+//  Created by Mayur Pawashe on 4/10/16.
+//  Copyright © 2016 Sparkle Project. All rights reserved.
+//
+
+========================================================================
+
+// Append prompt data for license agreements
+
+========================================================================
+
+// Prepare stdin data for passwords and license agreements
+
+========================================================================
+
+Copyright (c) 2006-2013 Andy Matuschak.
+Copyright (c) 2009-2013 Elgato Systems GmbH.
+Copyright (c) 2011-2014 Kornel Lesiński.
+Copyright (c) 2015-2017 Mayur Pawashe.
+Copyright (c) 2014 C.W. Betts.
+Copyright (c) 2014 Petroules Corporation.
+Copyright (c) 2014 Big Nerd Ranch.
+All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+=================
+EXTERNAL LICENSES
+=================
+
+bspatch.c and bsdiff.c, from bsdiff 4.3 <http://www.daemonology.net/bsdiff/>:
+
+Copyright 2003-2005 Colin Percival
+All rights reserved
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted providing that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
+IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING
+IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+
+--
+
+sais.c and sais.h, from sais-lite (2010/08/07) <https://sites.google.com/site/yuta256/sais>:
+
+The sais-lite copyright is as follows:
+
+Copyright (c) 2008-2010 Yuta Mori All Rights Reserved.
+
+Permission is hereby granted, free of charge, to any person
+obtaining a copy of this software and associated documentation
+files (the "Software"), to deal in the Software without
+restriction, including without limitation the rights to use,
+copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+
+--
+
+Portable C implementation of Ed25519, from https://github.com/orlp/ed25519
+
+Copyright (c) 2015 Orson Peters <orsonpeters@gmail.com>
+
+This software is provided 'as-is', without any express or implied warranty. In no event will the
+authors be held liable for any damages arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose, including commercial
+applications, and to alter it and redistribute it freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not claim that you wrote the
+   original software. If you use this software in a product, an acknowledgment in the product
+   documentation would be appreciated but is not required.
+
+2. Altered source versions must be plainly marked as such, and must not be misrepresented as
+   being the original software.
+
+3. This notice may not be removed or altered from any source distribution.
+
+--
+
+SUSignatureVerifier.m:
+
+Copyright (c) 2011 Mark Hamlin.
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted providing that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
+IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING
+IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+
+========================================================================
+
+Copyright (c) 2015 Orson Peters <orsonpeters@gmail.com>
+
+This software is provided 'as-is', without any express or implied warranty. In no event will the
+authors be held liable for any damages arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose, including commercial
+applications, and to alter it and redistribute it freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not claim that you wrote the
+   original software. If you use this software in a product, an acknowledgment in the product
+   documentation would be appreciated but is not required.
+
+2. Altered source versions must be plainly marked as such, and must not be misrepresented as
+   being the original software.
+
+3. This notice may not be removed or altered from any source distribution.

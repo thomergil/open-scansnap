@@ -13,6 +13,7 @@
 # Python dependencies are wheels pinned by hash in requirements*.txt; nothing
 # is built from source.
 set -eu
+umask 022  # any user of the Mac must be able to read the app
 cd "$(dirname "$0")/.."
 
 PYTHON=${PYTHON:-$(brew --prefix python@3.13)/bin/python3.13}
@@ -95,6 +96,7 @@ ditto "$SPARKLE/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
 SANE_BUILT_FOR=$(sane-prefix/bin/sane-config --prefix)
 "$VPY" packaging/macos/slim_app.py "$APP" --private-path "$PWD" \
   --private-path "$(dirname "$SANE_BUILT_FOR")"
+"$VPY" packaging/macos/source_notices.py "$APP"
 "$VPY" packaging/macos/check_app.py "$APP"
 
 if [ "$SIGNING_IDENTITY" = - ]; then

@@ -1,16 +1,24 @@
+import io
 import json
+import plistlib
+import py_compile
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
+import zipfile
 from importlib.metadata import PackageNotFoundError, PathDistribution
-from pathlib import Path
+from importlib.util import find_spec
+from pathlib import Path, PurePosixPath
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "packaging" / "macos"))
 import conda_licenses
 import licenses
+import native_notices
+import source_notices
 
 
 def write(path, text):
@@ -55,7 +63,33 @@ class LicensesTest(unittest.TestCase):
         self.conda(
             "libgfortran5", {}, "GPL-3.0-only WITH GCC-exception-3.1", recipe=True
         )
+        self.conda("c-native", {"LICENSE": "c"}, file="lib/libc.1.dylib")
+        for name, value in {
+            "NATIVE": self.tmp / "native",
+            "wheels": lambda *_: ["wheel"],
+            "version": lambda _: "2",
+            "native_names": lambda _: {"libc.1.dylib"},
+            "sparkle_version": lambda _: "3",
+        }.items():
+            patch = mock.patch.object(conda_licenses, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        write(self.tmp / "native/c-native-1.txt", "c's notices")
+        write(self.tmp / "native/sparkle-3.txt", "Sparkle's notices")
+        write(self.tmp / "native/wheel-1.txt", "of an older version")
+        with self.assertRaisesRegex(licenses.MissingLicense, "no notices of wheel 2"):
+            conda_licenses.main(self.tmp / "conda", app)
+        write(self.tmp / "native/wheel-2.txt", "wheel's notices")
+        shutil.rmtree(out / "native")
         conda_licenses.main(self.tmp / "conda", app)
+        self.assertEqual(
+            {file.name: file.read_text() for file in (out / "native").iterdir()},
+            {
+                "c-native-1.txt": "c's notices",
+                "sparkle-3.txt": "Sparkle's notices",
+                "wheel-2.txt": "wheel's notices",
+            },
+        )
         for relative, text in texts.items():
             self.assertEqual((out / "conda/a-mit" / relative).read_text(), text)
         self.assertEqual(
@@ -68,10 +102,44 @@ class LicensesTest(unittest.TestCase):
         self.assertIn("- b-lgpl: https://example.com/b-lgpl", notice)
         shutil.rmtree(self.tmp / "conda/a-mit/info")
         shutil.rmtree(out / "conda")
+        shutil.rmtree(out / "native")
         with self.assertRaisesRegex(
             licenses.MissingLicense, "no license for Conda package a-mit"
         ):
             conda_licenses.main(self.tmp / "conda", app)
+
+    def test_the_packages_with_native_code(self):
+        app = self.tmp / "A.app"
+        for name in ("conda", "wheel", "cryptography"):
+            write(app / f"Contents/Frameworks/{name}.so", "")
+        plist = app / "Contents/Frameworks/Sparkle.framework/Resources/Info.plist"
+        plist.parent.mkdir(parents=True)
+        plist.write_bytes(plistlib.dumps({"CFBundleShortVersionString": "2.1"}))
+        self.conda("conda", {}, file="lib/conda.so")
+        self.conda("not-native", {}, file="lib/other.so")
+        found = []
+        for name in ("conda", "wheel", "cryptography", "python-only"):
+            package = mock.Mock(files=[PurePosixPath(f"{name}.so")])
+            package.name = name
+            found.append(package)
+        with (
+            mock.patch.object(conda_licenses, "distributions", lambda: found),
+            mock.patch.object(
+                conda_licenses.nativefiles,
+                "find",
+                lambda app: [mock.Mock(path=path) for path in app.rglob("*.so")],
+            ),
+        ):
+            prefix = self.tmp / "conda"
+            records = conda_licenses.native_only(conda_licenses.installed(prefix), app)
+            self.assertEqual([record["name"] for record in records], ["conda"])
+            self.assertEqual(conda_licenses.wheels(prefix, app), ["wheel"])
+        self.assertEqual(conda_licenses.sparkle_version(app), "2.1")
+
+    def test_code_under_the_lgpl_can_be_replaced(self):
+        # fpdf2 imports the last, which is adapted from Blink's LGPL code
+        for module in ("img2pdf", "fpdf", "fontTools.svgLib.path.arc"):
+            self.assertIn(module, licenses.REPLACEABLE_MODULES)
 
     def python(self, installed, extra=()):
         def distribution(name):
@@ -256,3 +324,266 @@ class LicensesTest(unittest.TestCase):
                 licenses.MissingLicense, "no license for Homebrew direct"
             ):
                 licenses.main(out, [program], {})
+
+
+HEADER = """# Copyright 2001 A. Author
+#
+
+# Redistribution and use in source and binary forms are permitted."""
+
+
+class SourceNoticesTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.tmp = Path(folder.name)
+        self.site = self.tmp / "site"
+
+    def notices(self, text):
+        return source_notices.notices(write(self.tmp / "module.py", text))
+
+    def collect(self, *names):
+        return source_notices.collect(set(names), [self.tmp / "none", self.site])
+
+    def test_a_notice_is_kept_whole(self):
+        joined = HEADER.replace("\n\n", "\n")
+        self.assertEqual(self.notices(f"{HEADER}\n\nimport os\n"), [joined])
+        self.assertEqual(self.notices(f"import os\n{HEADER}"), [joined])
+        for text in (
+            '"Copyright 2001 A. "\n    "THE SOFTWARE IS PROVIDED AS IS"',
+            'f"Copyright 2001 {author}. Rights reserved."',
+        ):
+            with self.subTest(text):
+                self.assertEqual(self.notices(f"x = ({text})\n"), [text])
+
+    def test_what_is_a_notice(self):
+        for text in (
+            "# (c) 2001 A. Author",
+            "# (c) A. Author 2001",
+            "# © 2001 A. Author",
+            "# copyrighted by A. Author",
+            "# Rights reserved.",
+            "# SPDX-FileCopyrightText: 2001 A. Author",
+            "# Permission is hereby granted, free of charge",
+            "# Redistribution and use in source and binary forms",
+            "# Licensed under the Apache License",
+            "# from B, under the 3-clause BSD",
+            '"""Sort.\n\nCopyright A. Author, New BSD License\n"""',
+            "def f():\n    # adapted from B, BSD license\n    pass",
+        ):
+            with self.subTest(text):
+                self.assertEqual(len(self.notices(text)), 1)
+        self.assertEqual(
+            self.notices('# sort (c)\nx = "NSHumanReadableCopyright"  # y'), []
+        )
+
+    def test_the_source_encoding(self):
+        file = self.tmp / "old.py"
+        file.write_bytes(
+            "# coding: latin-1\n# Copyright 2001 André\n".encode("latin-1")
+        )
+        self.assertIn("André", source_notices.notices(file)[0])
+
+    def test_collect(self):
+        write(self.site / "pkg/__init__.py", HEADER)
+        write(self.site / "pkg/part.py", f"{HEADER}\nimport os\n# Copyright 2002 B\n")
+        write(self.site / "other.py", "import os\n")
+        found = self.collect("pkg.part", "pkg", "other", "openscansnap.pages", "entry")
+        self.assertEqual(
+            found,
+            {
+                HEADER.replace("\n\n", "\n"): ["pkg", "pkg.part"],
+                "# Copyright 2002 B": ["pkg.part"],
+            },
+        )
+        with self.assertRaisesRegex(licenses.MissingLicense, "no source of gone"):
+            self.collect("gone")
+
+    def test_the_folders_of_the_source(self):
+        hooks = self.site / "PyInstaller/hooks/rthooks"
+        write(self.tmp / "lib/a.py", "# Copyright 2001 A")
+        write(self.site / "b.py", "# Copyright 2002 B")
+        write(hooks / "hook.py", "# Copyright 2003 C")
+        paths = {"stdlib": self.tmp / "lib", "purelib": self.site}
+        with (
+            mock.patch.object(source_notices, "modules", lambda _: {"a", "b"}),
+            mock.patch.object(source_notices, "starters", lambda _: {"hook"}),
+            mock.patch.object(source_notices.sysconfig, "get_paths", lambda: paths),
+        ):
+            found = source_notices.in_app(self.tmp / "A.app")
+        self.assertEqual(sorted(found.values()), [["a"], ["b"], ["hook"]])
+
+    def test_a_missing_notice(self):
+        app = self.tmp / "A.app"
+        write(self.site / "a.py", HEADER)
+        write(self.site / "b.py", "# Copyright 2002 B. Author")
+        found = self.collect("a", "b")
+        both = ["no license notice of a", "no license notice of b"]
+        self.assertEqual(source_notices.missing(app, found), both)
+        (app / licenses.LICENSES).mkdir(parents=True)
+        source_notices.write(app, self.collect("a"))
+        self.assertEqual(source_notices.missing(app, found), both[1:])
+        source_notices.write(app, found)
+        self.assertEqual(source_notices.missing(app, found), [])
+
+    @unittest.skipUnless(find_spec("PyInstaller"), "needs PyInstaller")
+    def test_the_modules_of_an_app(self):
+        from PyInstaller.archive.writers import CArchiveWriter, ZlibArchiveWriter
+
+        app = self.tmp / "A.app"
+        for folder in ("MacOS", "Resources"):
+            (app / "Contents" / folder).mkdir(parents=True)
+        code = compile("", "x", "exec")
+        sources = {
+            "pkg": str(write(self.site / "pkg/__init__.py", "")),
+            "pkg.part": str(write(self.site / "pkg/part.py", "")),
+            "space": "-",  # PyInstaller's mark of a namespace package
+        }
+        pyz = self.tmp / "PYZ.pyz"
+        ZlibArchiveWriter(
+            str(pyz),
+            [(name, path, "PYMODULE") for name, path in sources.items()],
+            dict.fromkeys(sources, code),
+        )
+        hook = str(write(self.site / "pyi_rth_x.py", ""))
+        CArchiveWriter(
+            str(app / "Contents/MacOS/A"),
+            [
+                ("PYZ.pyz", str(pyz), False, "z"),
+                ("pyimod_x", py_compile.compile(hook), True, "m"),
+                ("pyi_rth_x", hook, True, "s"),
+            ],
+            "libpython",
+        )
+        library = app / "Contents/Resources/base_library.zip"
+        with zipfile.ZipFile(library, "w") as archive:
+            archive.writestr("re/__init__.pyc", "")
+            archive.writestr("re/_parser.pyc", "")
+        self.assertEqual(
+            source_notices.modules(app), {"pkg", "pkg.part", "re", "re._parser"}
+        )
+        self.assertEqual(source_notices.starters(app), {"pyimod_x", "pyi_rth_x"})
+
+
+class NativeNoticesTest(unittest.TestCase):
+    def test_comments(self):
+        code = 'x = "/* no */ // no"; /* a\n b */\n//**** c\n  // d\ny(); \'"\'; // e\n'
+        self.assertEqual(
+            list(native_notices.comments(code, ".c")),
+            ["/* a\n b */", "//**** c\n  // d", "// e"],
+        )
+        self.assertEqual(
+            list(native_notices.comments("c = 1\n# a\n#\n# b\nx = 2\n", ".pyx")),
+            ["# a\n#\n# b\n"],
+        )
+        self.assertEqual(
+            list(native_notices.comments('"""\na\n"""\nx = "b"\n', ".pyx")),
+            ['"""\na\n"""'],
+        )
+        self.assertEqual(
+            list(native_notices.comments("# a\nprint 1;\n// b\n", ".pl")),
+            ["# a\n", "// b\n"],
+        )
+        self.assertEqual(
+            list(native_notices.comments("*  a\nC  b\n      CALL X\n", ".f")),
+            ["*  a\nC  b\n"],
+        )
+
+    def test_notices_of_an_archive(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "a.tar.gz"
+            repeated = "top/lapack-netlib/LAPACKE"
+            with tarfile.open(file, "w:gz") as archive:
+                for name, text in {
+                    "top/src/a.c": "/* Copyright 2001 A */ int a; /* sum */",
+                    "top/src/g.S": "/* Copyright 2001 G */",
+                    "top/src/h.pyx.in": "# Copyright 2001 H",
+                    "top/src/i.h": "/* Copyright 2001 Í\0 */",
+                    f"{repeated}/src/j.c": "/* Copyright 2001 J */",
+                    f"{repeated}/LICENSE": "Copyright 2001 K",
+                    "top/src/b.c": "/* Copyright 2001 A  */",
+                    "top/tests/c.c": "/* Copyright 2001 C */",
+                    "top/other/d.c": "/* Copyright 2001 D */",
+                    "top/NOTICE.md": "Made by E, licensed to all\n",
+                    "top/README": "Copyright 2001 F",
+                }.items():
+                    member = tarfile.TarInfo(name)
+                    data = text.encode("latin-1")
+                    member.size = len(data)
+                    archive.addfile(member, io.BytesIO(data))
+            a, d = "/* Copyright 2001 A */", "/* Copyright 2001 D */"
+            notice = "Made by E, licensed to all"
+            found = native_notices.notices(file)
+            others = {"/* Copyright 2001 G */", "# Copyright 2001 H"}
+            others |= {"/* Copyright 2001 Í */", "Copyright 2001 K"}
+            self.assertEqual(found, {a, "/* Copyright 2001 A  */", d, notice} | others)
+            self.assertEqual(native_notices.notices(file, ("other",)), {d})
+
+    def test_sources(self):
+        recipes = {
+            "c": "url: https://example.com/c-1.tar.xz",
+            "libzlib": "- http://zlib.net/z-1.tar.gz\n- https://example.com/z-1.tar.gz",
+            "old": "url: http://example.com/old-1.tar.gz",
+            "llvm": "url: https://example.com/tags/llvmorg-1.2.3.zip",
+            "scipy": "url: https://example.com/s.tgz",
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            records = []
+            for name, recipe in recipes.items():
+                file = "rendered_recipe.yaml" if name == "c" else "meta.yaml"
+                write(Path(folder) / name / "info/recipe" / file, recipe)
+                package = str(Path(folder) / name)
+                record = {"name": name, "version": "1"}
+                records.append(record | {"extracted_package_dir": package})
+            with (
+                mock.patch.multiple(
+                    conda_licenses,
+                    carried=lambda *_: records,
+                    native_only=lambda records, _: records,
+                    wheels=lambda *_: ["lxml", "wheel"],
+                    sparkle_version=lambda _: "3",
+                ),
+                mock.patch.multiple(
+                    native_notices,
+                    version=lambda _: "2",
+                    sdist=lambda name, number: f"{name}-{number}",
+                    lxml_sources=lambda: [
+                        "https://x.org/tree/1",
+                        "https://x.org/x.tar.xz",
+                    ],
+                ),
+            ):
+                found = {name: urls for name, _, urls in native_notices.sources(1, 2)}
+                write(Path(folder) / "c/info/recipe/meta.yaml", "no address")
+                with self.assertRaisesRegex(licenses.MissingLicense, "no source"):
+                    list(native_notices.sources(1, 2))
+        self.assertEqual(
+            found,
+            {
+                "c": ["https://example.com/c-1.tar.xz"],
+                "libzlib": ["https://example.com/z-1.tar.gz"],
+                "old": ["https://example.com/old-1.tar.gz"],
+                "llvm": ["https://example.com/tags/llvmorg-1.2.3.tar.gz"],
+                "scipy": ["https://example.com/s.tgz", native_notices.PYTHRAN],
+                "lxml": ["lxml-2", "https://x.org/x.tar.xz"],
+                "wheel": ["wheel-2"],
+                "sparkle": [native_notices.SPARKLE.format("3")],
+            },
+        )
+
+    def test_write(self):
+        def notices(archive, folders):
+            return {f"{archive} {folders}"} if folders else set()
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            mock.patch.object(native_notices, "notices", notices),
+        ):
+            out = Path(folder)
+            native_notices.write(out, "libgcc", "1", {"https://x.org/g": "g"})
+            text = (out / "libgcc-1.txt").read_text()
+            self.assertIn("https://x.org/g\n", text)
+            self.assertIn("g ('libgcc',)\n", text)
+            with self.assertRaisesRegex(licenses.MissingLicense, "source of a 1"):
+                native_notices.write(out, "a", "1", {"https://x.org/a": "a"})
+            self.assertEqual([file.name for file in out.iterdir()], ["libgcc-1.txt"])

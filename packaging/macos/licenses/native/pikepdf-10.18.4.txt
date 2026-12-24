@@ -1,0 +1,1306 @@
+Notices in the source of pikepdf 10.18.4
+
+https://pypi.org/packages/source/p/pikepdf/pikepdf-10.18.4.tar.gz
+https://github.com/wjakob/nanobind/archive/v3.1.0.tar.gz
+https://github.com/Tessil/robin-map/archive/4ec1bf19c6a96125ea22062f38c2cf5b958e448e.tar.gz
+
+========================================================================
+
+/*
+    nanobind/eigen/dense.h: type casters for dense Eigen
+    vectors and matrices
+
+    Copyright (c) 2023 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/eigen/sparse.h: type casters for sparse Eigen matrices
+
+    Copyright (c) 2023 Henri Menke and Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/eigen/tensor.h: type casters for Eigen tensors
+
+    Copyright (c) 2026 INRIA
+
+    Author(s): Wilson Jallet
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/eval.h: Support for evaluating Python expressions and
+                     statements from strings
+
+    Adapted by Nico Schlömer from pybind11's eval.h.
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/intrusive/counter.h: Intrusive reference counting sample
+    implementation.
+
+    Intrusive reference counting is a simple solution for various lifetime and
+    ownership-related issues that can arise in Python bindings of C++ code. The
+    implementation here represents one of many ways in which intrusive
+    reference counting can be realized and is included for convenience.
+
+    The code in this file is designed to be truly minimal: it depends neither
+    on Python, nanobind, nor the STL. This enables its use in small projects
+    with a 100% optional Python interface.
+
+    Two section of nanobind's documentation discuss intrusive reference
+    counting in general:
+
+     - https://nanobind.readthedocs.io/en/latest/ownership.html
+     - https://nanobind.readthedocs.io/en/latest/ownership_adv.html
+
+    Comments below are specific to this sample implementation.
+
+    Copyright (c) 2023 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/intrusive/ref.h: This file defines the ``ref<T>`` RAII scoped
+    reference counting helper class.
+
+    When included following ``nanobind/nanobind.h``, the code below also
+    exposes a custom type caster to bind functions taking or returning
+    ``ref<T>``-typed values.
+
+    Copyright (c) 2023 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/make_iterator.h: nb::make_[key,value_]iterator()
+
+    This implementation is a port from pybind11 with minimal adjustments.
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/nanobind.h: Main include file for core nanobind components
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/nb_accessor.h: Accessor helper class for .attr(), operator[]
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/nb_attr.h: Annotations for function and class declarations
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/nb_backend.h: ABI contract between nanobind extensions and the backend.
+
+    Three separate contracts govern binary compatibility in nanobind, and
+    they must not be confused:
+
+    - The *platform ABI* (NB_PLATFORM_ABI_TAG in nb_platform.h, a string)
+      answers whether two binaries may call each other at all. It captures
+      facts about the compilation environment such as the compiler family, C++
+      standard library and its ABI variant, MSVC CRT flavor, debug mode,
+      free-threading, and the pre-release number (dev snapshots may change the
+      contracts below without moving their versions, so each snapshot counts
+      as its own platform).
+
+    - The *backend ABI* is declared in this file and describes the contract
+      between nanobind *headers* compiled into an extension and a compiled
+      *backend*. A test ``tests/test_abi_layout.cpp`` asserts the memory
+      layout of the data structures declared here.
+
+      Records with flag fields pack the ``NB_BACKEND_ABI_MINOR`` into
+      the top 8 bits, which allows a single backend to service requests
+      by callers with different ABI minor versions.
+
+    - The *internals ABI* (NB_INTERNALS_VERSION in src/nb_internals.h) governs
+      whether two *backends* may share a state. Packages with an
+      incompatible internals ABI are isolated from each other.
+
+    A few additional aspects belong to the backend ABI but are not in this file
+    for technical reasons:
+
+    - exceptions: ``python_error``, ``builtin_exception``.
+    - trampolines: ``trampoline``, ``ticket``.
+    - ND-arrays: ``ndarray_config``, ``ndarray_create_args``.
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/nb_backend_slots.h: function slots of the backend ABI. A consumer
+    defines NB_SLOT(return type, name, argument list) and includes this file
+    (which has no include guards and undefines the macro again at its end).
+
+    Slots declared with NB_SLOT_ALIAS name a CPython function that the backend
+    stores verbatim. Consumers may leave NB_SLOT_ALIAS undefined to get NB_SLOT.
+
+    The entries in this file are frozen and part of the versioned backend ABI.
+    Any modifications to function order/signatures require bumping the major
+    version, which is generally not acceptable. Appending entries is possible
+    but requires careful planning/discussion and a minor ABI bump.
+
+    The main characteristic of functions declared here is that they require
+    access to backend state (``nb_internals``, etc.) or are unacceptably slow
+    in the Python 3.10 limited ABI.
+
+    Slots may require access to nanobind's internal data structures, and
+    we conservatively assume they always do. Three rules determine whether
+    it must be explicitly supplied as first argument:
+
+    1. Operations defined by the *caller's context* (type lookup and creation,
+       string/import caches, etc.) should get it explicitly.
+
+    2. Operations involving an existing *nanobind object or type* can derive
+       the internals pointer internally and do not need it.
+
+    3. Exception object-related slots (``python_error``, ``builtin_exception``)
+       should not depend on internals and do not receive the argument.
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/nb_call.h: Functionality for calling Python functions from C++
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/nb_cast.h: Type caster interface and essential type casters
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/nb_class.h: Functionality for binding C++ classes/structs
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/nb_defs.h: Preprocessor definitions used by the project
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/nb_descr.h: Constexpr string class for function signatures
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/nb_error.h: Python exception handling, binding of exceptions
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/nb_func.h: Functionality for binding C++ functions/methods
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/nb_misc.h: Miscellaneous bits (GIL, etc.)
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/nb_platform.h: this file computes the platform ABI tag, a string
+    capturing the properties of the compilation environment that determine
+    whether two binaries may call each other at all. A mismatch means that no
+    compatible backend exists. The other binary compatibility contracts are
+    described in nb_backend.h.
+
+    The implementation of this file is designed to be compatible with @rwgk's
+    https://github.com/pybind/pybind11/blob/master/include/pybind11/conduit/pybind11_platform_abi_id.h
+    though the resulting tag string is specific to nanobind.
+
+    Use of this source code is governed by a BSD-style license that can be
+    found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/nb_python.h: Include CPython headers while temporarily disabling
+    certain warnings. Also, disable dangerous preprocessor definitions.
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/nb_traits.h: type traits for metaprogramming in nanobind
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/nb_tuple.h: tiny self-contained tuple class
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/nb_types.h: nb::dict/str/list/..: C++ wrappers for Python types
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/ndarray.h: functionality to exchange n-dimensional arrays with
+    other array programming frameworks (NumPy, PyTorch, etc.)
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+
+    The API below is based on the DLPack project
+    (https://github.com/dmlc/dlpack/blob/main/include/dlpack/dlpack.h)
+*/
+
+========================================================================
+
+/*
+    nanobind/operators.h: convenience functionality for operator overloading
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/array.h: type caster for std::array<...>
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/bind_map.h: Automatic creation of bindings for map-style containers
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/bind_vector.h: Automatic creation of bindings for vector-style containers
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/chrono.h: conversion between std::chrono and python's datetime
+
+    Copyright (c) 2023 Hudson River Trading LLC <opensource@hudson-trading.com> and
+                       Trent Houliston <trent@houliston.me> and
+                       Wenzel Jakob <wenzel.jakob@epfl.ch>
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/complex.h: type caster for std::complex<...>
+
+    Copyright (c) 2023 Degottex Gilles and Wenzel Jakob
+    Copyright (c) 2025 High Performance Kernels LLC
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/detail/nb_dict.h: base class of dict casters
+
+    Copyright (c) 2022 Matej Ferencevic and Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/detail/nb_list.h: base class of list casters
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/detail/nb_set.h: base class of set casters
+
+    Copyright (c) 2022 Raymond Yun Fei and Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/detail/traits.h: detail::is_copy_constructible<T>
+    partial overloads for STL types
+
+    Adapted from pybind11.
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/filesystem.h: type caster for std::filesystem
+
+    Copyright (c) 2023 Qingnan Zhou and Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/function.h: type caster for std::function<...>
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/list.h: type caster for std::list<...>
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/map.h: type caster for std::map<...>
+
+    Copyright (c) 2022 Matej Ferencevic and Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/optional.h: type caster for std::optional<...>
+
+    Copyright (c) 2022 Yoshiki Matsuda and Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/pair.h: type caster for std::pair<...>
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/set.h: type caster for std::set<...>
+
+    Copyright (c) 2022 Raymond Yun Fei and Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/shared_ptr.h: Type caster for std::shared_ptr<T>
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/string.h: type caster for std::string
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/string_view.h: type caster for std::string_view
+
+    Copyright (c) 2022 Qingnan Zhou and Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/tuple.h: type caster for std::tuple<...>
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/unique_ptr.h: Type caster for std::unique_ptr<T>
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/unordered_map.h: type caster for std::unordered_map<...>
+
+    Copyright (c) 2022 Matej Ferencevic and Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/unordered_set.h: type caster for std::unordered_set<...>
+
+    Copyright (c) 2022 Raymond Yun Fei and Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/variant.h: type caster for std::variant<...>
+
+    Copyright (c) 2022 Yoshiki Matsuda and Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/stl/vector.h: type caster for std::vector<...>
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/trampoline.h: functionality for overriding C++ virtual functions
+    from within Python. See src/trampoline.cpp for more details.
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    nanobind/typing.h: Optional typing-related functionality
+
+    Copyright (c) 2024 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    src/common.cpp: miscellaneous libnanobind functionality
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    src/error.cpp: libnanobind functionality for exceptions
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    src/implicit.cpp: functions for registering implicit conversions
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    src/internals.cpp: internal libnanobind data structures
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    src/nb_backend.cpp: entry point of the backend module
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    src/nb_datetime.cpp: conversion between datetime objects and their integer fields
+
+    Copyright (c) 2023 Hudson River Trading LLC <opensource@hudson-trading.com>
+    Copyright (c) 2026 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    src/nb_ft.h: implementation details related to free-threaded Python
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    src/nb_func.cpp: nanobind function type
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    src/nb_type.cpp: libnanobind functionality for binding classes
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/*
+    src/trampoline.cpp: support for overriding virtual functions in Python
+
+    Copyright (c) 2022 Wenzel Jakob
+
+    All rights reserved. Use of this source code is governed by a
+    BSD-style license that can be found in the LICENSE file.
+*/
+
+========================================================================
+
+/**
+ * MIT License
+ *
+ * Copyright (c) 2017 Thibaut Goetghebuer-Planchon <tessil@gmx.com>
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+========================================================================
+
+// SPDX-FileCopyrightText: 2022 James R. Barlow
+// SPDX-License-Identifier: MPL-2.0
+
+========================================================================
+
+// SPDX-FileCopyrightText: 2023 James R. Barlow
+// SPDX-License-Identifier: MPL-2.0
+
+========================================================================
+
+// SPDX-FileCopyrightText: 2024 James R. Barlow
+// SPDX-License-Identifier: MPL-2.0
+
+========================================================================
+
+// SPDX-FileCopyrightText: 2025 James R. Barlow
+// SPDX-License-Identifier: MPL-2.0
+
+========================================================================
+
+// SPDX-FileCopyrightText: 2026 James R. Barlow
+// SPDX-License-Identifier: MPL-2.0
+
+========================================================================
+
+Copyright (c) 2022 Wenzel Jakob <wenzel.jakob@epfl.ch>, All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+========================================================================
+
+LicenseRef-license-text-verbatim
+
+This identifier marks files in `third-party-licenses/` that are verbatim copies
+of another project's license text or license notice, reproduced so that pikepdf
+binary wheels carry the attribution those licenses require.
+
+These files are reference documents. They are not part of pikepdf's covered
+software, they impose no terms on pikepdf, and pikepdf claims no copyright in
+them. Each remains the work of its respective author, is reproduced without
+modification, and may be copied and distributed verbatim under the terms the
+document itself states.
+
+`third-party-licenses/README.md` maps each vendored binary component in a
+pikepdf wheel to the license text that applies to it.
+
+========================================================================
+
+MIT License
+
+Copyright (c) 2017 Thibaut Goetghebuer-Planchon <tessil@gmx.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+========================================================================
+
+Mozilla Public License Version 2.0
+==================================
+
+1. Definitions
+--------------
+
+1.1. "Contributor"
+    means each individual or legal entity that creates, contributes to
+    the creation of, or owns Covered Software.
+
+1.2. "Contributor Version"
+    means the combination of the Contributions of others (if any) used
+    by a Contributor and that particular Contributor's Contribution.
+
+1.3. "Contribution"
+    means Covered Software of a particular Contributor.
+
+1.4. "Covered Software"
+    means Source Code Form to which the initial Contributor has attached
+    the notice in Exhibit A, the Executable Form of such Source Code
+    Form, and Modifications of such Source Code Form, in each case
+    including portions thereof.
+
+1.5. "Incompatible With Secondary Licenses"
+    means
+
+    (a) that the initial Contributor has attached the notice described
+        in Exhibit B to the Covered Software; or
+
+    (b) that the Covered Software was made available under the terms of
+        version 1.1 or earlier of the License, but not also under the
+        terms of a Secondary License.
+
+1.6. "Executable Form"
+    means any form of the work other than Source Code Form.
+
+1.7. "Larger Work"
+    means a work that combines Covered Software with other material, in
+    a separate file or files, that is not Covered Software.
+
+1.8. "License"
+    means this document.
+
+1.9. "Licensable"
+    means having the right to grant, to the maximum extent possible,
+    whether at the time of the initial grant or subsequently, any and
+    all of the rights conveyed by this License.
+
+1.10. "Modifications"
+    means any of the following:
+
+    (a) any file in Source Code Form that results from an addition to,
+        deletion from, or modification of the contents of Covered
+        Software; or
+
+    (b) any new file in Source Code Form that contains any Covered
+        Software.
+
+1.11. "Patent Claims" of a Contributor
+    means any patent claim(s), including without limitation, method,
+    process, and apparatus claims, in any patent Licensable by such
+    Contributor that would be infringed, but for the grant of the
+    License, by the making, using, selling, offering for sale, having
+    made, import, or transfer of either its Contributions or its
+    Contributor Version.
+
+1.12. "Secondary License"
+    means either the GNU General Public License, Version 2.0, the GNU
+    Lesser General Public License, Version 2.1, the GNU Affero General
+    Public License, Version 3.0, or any later versions of those
+    licenses.
+
+1.13. "Source Code Form"
+    means the form of the work preferred for making modifications.
+
+1.14. "You" (or "Your")
+    means an individual or a legal entity exercising rights under this
+    License. For legal entities, "You" includes any entity that
+    controls, is controlled by, or is under common control with You. For
+    purposes of this definition, "control" means (a) the power, direct
+    or indirect, to cause the direction or management of such entity,
+    whether by contract or otherwise, or (b) ownership of more than
+    fifty percent (50%) of the outstanding shares or beneficial
+    ownership of such entity.
+
+2. License Grants and Conditions
+--------------------------------
+
+2.1. Grants
+
+Each Contributor hereby grants You a world-wide, royalty-free,
+non-exclusive license:
+
+(a) under intellectual property rights (other than patent or trademark)
+    Licensable by such Contributor to use, reproduce, make available,
+    modify, display, perform, distribute, and otherwise exploit its
+    Contributions, either on an unmodified basis, with Modifications, or
+    as part of a Larger Work; and
+
+(b) under Patent Claims of such Contributor to make, use, sell, offer
+    for sale, have made, import, and otherwise transfer either its
+    Contributions or its Contributor Version.
+
+2.2. Effective Date
+
+The licenses granted in Section 2.1 with respect to any Contribution
+become effective for each Contribution on the date the Contributor first
+distributes such Contribution.
+
+2.3. Limitations on Grant Scope
+
+The licenses granted in this Section 2 are the only rights granted under
+this License. No additional rights or licenses will be implied from the
+distribution or licensing of Covered Software under this License.
+Notwithstanding Section 2.1(b) above, no patent license is granted by a
+Contributor:
+
+(a) for any code that a Contributor has removed from Covered Software;
+    or
+
+(b) for infringements caused by: (i) Your and any other third party's
+    modifications of Covered Software, or (ii) the combination of its
+    Contributions with other software (except as part of its Contributor
+    Version); or
+
+(c) under Patent Claims infringed by Covered Software in the absence of
+    its Contributions.
+
+This License does not grant any rights in the trademarks, service marks,
+or logos of any Contributor (except as may be necessary to comply with
+the notice requirements in Section 3.4).
+
+2.4. Subsequent Licenses
+
+No Contributor makes additional grants as a result of Your choice to
+distribute the Covered Software under a subsequent version of this
+License (see Section 10.2) or under the terms of a Secondary License (if
+permitted under the terms of Section 3.3).
+
+2.5. Representation
+
+Each Contributor represents that the Contributor believes its
+Contributions are its original creation(s) or it has sufficient rights
+to grant the rights to its Contributions conveyed by this License.
+
+2.6. Fair Use
+
+This License is not intended to limit any rights You have under
+applicable copyright doctrines of fair use, fair dealing, or other
+equivalents.
+
+2.7. Conditions
+
+Sections 3.1, 3.2, 3.3, and 3.4 are conditions of the licenses granted
+in Section 2.1.
+
+3. Responsibilities
+-------------------
+
+3.1. Distribution of Source Form
+
+All distribution of Covered Software in Source Code Form, including any
+Modifications that You create or to which You contribute, must be under
+the terms of this License. You must inform recipients that the Source
+Code Form of the Covered Software is governed by the terms of this
+License, and how they can obtain a copy of this License. You may not
+attempt to alter or restrict the recipients' rights in the Source Code
+Form.
+
+3.2. Distribution of Executable Form
+
+If You distribute Covered Software in Executable Form then:
+
+(a) such Covered Software must also be made available in Source Code
+    Form, as described in Section 3.1, and You must inform recipients of
+    the Executable Form how they can obtain a copy of such Source Code
+    Form by reasonable means in a timely manner, at a charge no more
+    than the cost of distribution to the recipient; and
+
+(b) You may distribute such Executable Form under the terms of this
+    License, or sublicense it under different terms, provided that the
+    license for the Executable Form does not attempt to limit or alter
+    the recipients' rights in the Source Code Form under this License.
+
+3.3. Distribution of a Larger Work
+
+You may create and distribute a Larger Work under terms of Your choice,
+provided that You also comply with the requirements of this License for
+the Covered Software. If the Larger Work is a combination of Covered
+Software with a work governed by one or more Secondary Licenses, and the
+Covered Software is not Incompatible With Secondary Licenses, this
+License permits You to additionally distribute such Covered Software
+under the terms of such Secondary License(s), so that the recipient of
+the Larger Work may, at their option, further distribute the Covered
+Software under the terms of either this License or such Secondary
+License(s).
+
+3.4. Notices
+
+You may not remove or alter the substance of any license notices
+(including copyright notices, patent notices, disclaimers of warranty,
+or limitations of liability) contained within the Source Code Form of
+the Covered Software, except that You may alter any license notices to
+the extent required to remedy known factual inaccuracies.
+
+3.5. Application of Additional Terms
+
+You may choose to offer, and to charge a fee for, warranty, support,
+indemnity or liability obligations to one or more recipients of Covered
+Software. However, You may do so only on Your own behalf, and not on
+behalf of any Contributor. You must make it absolutely clear that any
+such warranty, support, indemnity, or liability obligation is offered by
+You alone, and You hereby agree to indemnify every Contributor for any
+liability incurred by such Contributor as a result of warranty, support,
+indemnity or liability terms You offer. You may include additional
+disclaimers of warranty and limitations of liability specific to any
+jurisdiction.
+
+4. Inability to Comply Due to Statute or Regulation
+---------------------------------------------------
+
+If it is impossible for You to comply with any of the terms of this
+License with respect to some or all of the Covered Software due to
+statute, judicial order, or regulation then You must: (a) comply with
+the terms of this License to the maximum extent possible; and (b)
+describe the limitations and the code they affect. Such description must
+be placed in a text file included with all distributions of the Covered
+Software under this License. Except to the extent prohibited by statute
+or regulation, such description must be sufficiently detailed for a
+recipient of ordinary skill to be able to understand it.
+
+5. Termination
+--------------
+
+5.1. The rights granted under this License will terminate automatically
+if You fail to comply with any of its terms. However, if You become
+compliant, then the rights granted under this License from a particular
+Contributor are reinstated (a) provisionally, unless and until such
+Contributor explicitly and finally terminates Your grants, and (b) on an
+ongoing basis, if such Contributor fails to notify You of the
+non-compliance by some reasonable means prior to 60 days after You have
+come back into compliance. Moreover, Your grants from a particular
+Contributor are reinstated on an ongoing basis if such Contributor
+notifies You of the non-compliance by some reasonable means, this is the
+first time You have received notice of non-compliance with this License
+from such Contributor, and You become compliant prior to 30 days after
+Your receipt of the notice.
+
+5.2. If You initiate litigation against any entity by asserting a patent
+infringement claim (excluding declaratory judgment actions,
+counter-claims, and cross-claims) alleging that a Contributor Version
+directly or indirectly infringes any patent, then the rights granted to
+You by any and all Contributors for the Covered Software under Section
+2.1 of this License shall terminate.
+
+5.3. In the event of termination under Sections 5.1 or 5.2 above, all
+end user license agreements (excluding distributors and resellers) which
+have been validly granted by You or Your distributors under this License
+prior to termination shall survive termination.
+
+************************************************************************
+*                                                                      *
+*  6. Disclaimer of Warranty                                           *
+*  -------------------------                                           *
+*                                                                      *
+*  Covered Software is provided under this License on an "as is"       *
+*  basis, without warranty of any kind, either expressed, implied, or  *
+*  statutory, including, without limitation, warranties that the       *
+*  Covered Software is free of defects, merchantable, fit for a        *
+*  particular purpose or non-infringing. The entire risk as to the     *
+*  quality and performance of the Covered Software is with You.        *
+*  Should any Covered Software prove defective in any respect, You     *
+*  (not any Contributor) assume the cost of any necessary servicing,   *
+*  repair, or correction. This disclaimer of warranty constitutes an   *
+*  essential part of this License. No use of any Covered Software is   *
+*  authorized under this License except under this disclaimer.         *
+*                                                                      *
+************************************************************************
+
+************************************************************************
+*                                                                      *
+*  7. Limitation of Liability                                          *
+*  --------------------------                                          *
+*                                                                      *
+*  Under no circumstances and under no legal theory, whether tort      *
+*  (including negligence), contract, or otherwise, shall any           *
+*  Contributor, or anyone who distributes Covered Software as          *
+*  permitted above, be liable to You for any direct, indirect,         *
+*  special, incidental, or consequential damages of any character      *
+*  including, without limitation, damages for lost profits, loss of    *
+*  goodwill, work stoppage, computer failure or malfunction, or any    *
+*  and all other commercial damages or losses, even if such party      *
+*  shall have been informed of the possibility of such damages. This   *
+*  limitation of liability shall not apply to liability for death or   *
+*  personal injury resulting from such party's negligence to the       *
+*  extent applicable law prohibits such limitation. Some               *
+*  jurisdictions do not allow the exclusion or limitation of           *
+*  incidental or consequential damages, so this exclusion and          *
+*  limitation may not apply to You.                                    *
+*                                                                      *
+************************************************************************
+
+8. Litigation
+-------------
+
+Any litigation relating to this License may be brought only in the
+courts of a jurisdiction where the defendant maintains its principal
+place of business and such litigation shall be governed by laws of that
+jurisdiction, without reference to its conflict-of-law provisions.
+Nothing in this Section shall prevent a party's ability to bring
+cross-claims or counter-claims.
+
+9. Miscellaneous
+----------------
+
+This License represents the complete agreement concerning the subject
+matter hereof. If any provision of this License is held to be
+unenforceable, such provision shall be reformed only to the extent
+necessary to make it enforceable. Any law or regulation which provides
+that the language of a contract shall be construed against the drafter
+shall not be used to construe this License against a Contributor.
+
+10. Versions of the License
+---------------------------
+
+10.1. New Versions
+
+Mozilla Foundation is the license steward. Except as provided in Section
+10.3, no one other than the license steward has the right to modify or
+publish new versions of this License. Each version will be given a
+distinguishing version number.
+
+10.2. Effect of New Versions
+
+You may distribute the Covered Software under the terms of the version
+of the License under which You originally received the Covered Software,
+or under the terms of any subsequent version published by the license
+steward.
+
+10.3. Modified Versions
+
+If you create software not governed by this License, and you want to
+create a new license for such software, you may create and use a
+modified version of this License if you rename the license and remove
+any references to the name of the license steward (except to note that
+such modified license differs from this License).
+
+10.4. Distributing Source Code Form that is Incompatible With Secondary
+Licenses
+
+If You choose to distribute Source Code Form that is Incompatible With
+Secondary Licenses under the terms of this version of the License, the
+notice described in Exhibit B of this License must be attached.
+
+Exhibit A - Source Code Form License Notice
+-------------------------------------------
+
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+If it is not possible or desirable to put the notice in a particular
+file, then You may include the notice in a location (such as a LICENSE
+file in a relevant directory) where a recipient would be likely to look
+for such a notice.
+
+You may add additional accurate notices of copyright ownership.
+
+Exhibit B - "Incompatible With Secondary Licenses" Notice
+---------------------------------------------------------
+
+  This Source Code Form is "Incompatible With Secondary Licenses", as
+  defined by the Mozilla Public License, v. 2.0.
