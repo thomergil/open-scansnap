@@ -45,8 +45,9 @@ Tart runs the macOS 13 test machine. Cirrus Labs joined OpenAI in April 2026,
 and Tart moved from `cirruslabs/tart` to `openai/tart`. Its Homebrew tap,
 `openai/tools`, installs only after `brew trust`. The signed download needs no
 such exception. Its signer must still be Cirrus Labs, team `9M2P8L4D89`, as
-before the move. The test machine is a 33 GB download; start the
-download before the build.
+before the move. The test machine, `macos-13`, is a 33 GB download. It is kept
+between releases, in `~/.tart`, so this is needed once per Mac. Never start it:
+each test runs on a copy. The last command keeps it out of Time Machine.
 
 ```sh
 set -eu
@@ -57,7 +58,9 @@ packaging/macos/fetch.sh \
 tar -xzf "$tools/tart.tar.gz" -C "$tools"
 codesign --verify --deep --strict -R '=anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"' "$tools/tart.app"
 spctl -a -t exec -vv "$tools/tart.app"
-"$tools/tart.app/Contents/MacOS/tart" clone ghcr.io/cirruslabs/macos-ventura-base:latest openscansnap-ventura
+"$tools/tart.app/Contents/MacOS/tart" clone ghcr.io/cirruslabs/macos-ventura-base:latest macos-13
+"$tools/tart.app/Contents/MacOS/tart" delete ghcr.io/cirruslabs/macos-ventura-base:latest
+tmutil addexclusion ~/.tart
 ```
 
 ## 1. Prepare
@@ -117,9 +120,11 @@ anew only if the image has not been accepted.
 
 ## 4. Test on macOS 13
 
-Test on a clean Apple silicon Mac with macOS 13, or in the Tart machine from the
-setup, with `tart` being `build/cache/tart-2.43.0/tart.app/Contents/MacOS/tart`.
-Start it only now, as one started earlier keeps the image from before notarization:
+Test on a clean Apple silicon Mac with macOS 13, or in a copy of the Tart machine
+from the setup, with `tart` being
+`build/cache/tart-2.43.0/tart.app/Contents/MacOS/tart`. Copying takes seconds:
+`tart clone macos-13 openscansnap-ventura`. Start it only now, as one started
+earlier keeps the image from before notarization:
 `tart run openscansnap-ventura --no-graphics --dir="release:ROOT/release:ro"`.
 In a second terminal, run `tart exec -it openscansnap-ventura /bin/bash`, and in
 it:
@@ -135,7 +140,8 @@ codesign --verify --deep --strict "$guest_app"
 hdiutil detach "/Volumes/Open ScanSnap"
 ```
 
-All must succeed; none needs a scanner. Then `tart stop openscansnap-ventura`.
+All must succeed; none needs a scanner. Then `tart stop openscansnap-ventura`
+and `tart delete openscansnap-ventura`. Keep `macos-13`.
 
 ## 5. Publish
 
@@ -166,6 +172,5 @@ review the diff, commit only that file and push main to origin.
 Leave the installed app on the owner's Mac alone. The owner updates it with
 **Check for updates…**, which tests the update path (owner, 2026-12-23).
 
-Remove ROOT, its line in `~/.conda/environments.txt`, and the test machine with
-its download:
-`tart delete openscansnap-ventura ghcr.io/cirruslabs/macos-ventura-base:latest`.
+Remove ROOT and its line in `~/.conda/environments.txt`. Keep the test machine
+`macos-13` for the next release (owner, 2026-12-24).
