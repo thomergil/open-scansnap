@@ -56,7 +56,8 @@ spctl -a -t exec -vv "$tools/tart.app"
 "$tools/tart.app/Contents/MacOS/tart" clone ghcr.io/cirruslabs/macos-ventura-base:latest openscansnap-ventura
 ```
 
-The test machine is a 33 GB download. Start it before the build.
+The test machine is a 33 GB download. Start it before the build. If `pip` times
+out meanwhile, wait for the download and repeat the Conda block.
 
 ### Restore Wi-Fi support on a fresh checkout
 
@@ -85,7 +86,8 @@ the development environment and Wi-Fi SANE build installed.
 The blocks share their variables. A shell that loses them between commands, as
 an agent's does, must save them with `declare -p NAME... > build/release.env`
 after each block, and start the next with
-`set -euo pipefail; umask 022; source build/release.env`. Run
+`set -euo pipefail; umask 022; source build/release.env`. A block that stopped
+halfway starts over only after what it created in `$root` is removed. Run
 the blocks with `/bin/bash`: zsh reads the `:r` in `$final:ro` as a modifier.
 
 ```sh

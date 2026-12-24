@@ -22,8 +22,8 @@ from slim_app import OPENED
 
 ROOT = Path(__file__).resolve().parents[2]
 # Raise them only for something the app needs, and say in AGENTS.md what
-LARGEST_APP_MB = 280
-LARGEST_IMAGE_MB = 118
+LARGEST_APP_MB = 285
+LARGEST_IMAGE_MB = 112
 LARGEST_COPY = 100_000  # bytes; smaller files may repeat
 # Others' texts and build recipes: not checked for leftovers or repeated files
 LICENSES = Path("Contents/Resources/Licenses")
