@@ -101,7 +101,7 @@ class MenuBarTest(Offscreen):
         """A stand-in MenuBar running the real quit methods, with the scanner
         at snapshot (set bar.monitor.snapshot to move on)."""
         bar_class = self.menubar.MenuBar
-        reviewing = mock.Mock()
+        reviewing = mock.Mock(updating=None)
         reviewing.has_changes.return_value = keeps_changes
         reviewing.discard_changes.return_value = False
         bar = SimpleNamespace(
@@ -168,6 +168,41 @@ class MenuBarTest(Offscreen):
         bar.ask()
         self.assertEqual(bar.review_window.discard_changes.call_count, 2)
         bar.monitor.stop.assert_not_called()
+
+    def test_quit_waits_for_update_without_asking_to_discard(self):
+        app = self.quitting()
+        bar = self.quitting_bar(
+            Snapshot(state=State.READY, making=1), keeps_changes=True
+        )
+        bar.review_window.updating = object()
+        bar.quit_(None)
+        self.assertIn(
+            self.menubar.TEXT["quit_force"], self.menubar.tell.call_args.args[0]
+        )
+        bar.review_window.discard_changes.assert_not_called()
+        app.terminate_.assert_not_called()
+        bar.monitor.snapshot = Snapshot(state=State.READY)
+        bar.refresh_(None)  # The window has not seen the result yet.
+        app.terminate_.assert_not_called()
+        bar.review_window.updating = None
+        bar.review_window.has_changes.return_value = False
+        bar.refresh_(None)
+        app.terminate_.assert_called_once()
+
+    def test_failed_update_cancels_quit_and_keeps_the_changes(self):
+        app = self.quitting()
+        bar = self.quitting_bar(
+            Snapshot(state=State.READY, making=1), keeps_changes=True
+        )
+        bar.review_window.updating = object()
+        self.assertEqual(bar.ask(), self.menubar.NSTerminateLater)
+        bar.review_window.updating = None
+        bar.monitor.snapshot = Snapshot(state=State.READY, failure="Update failed")
+        bar.refresh_(None)
+        app.replyToApplicationShouldTerminate_.assert_called_once_with(False)
+        self.assertEqual(bar.quit_state, self.menubar.QuitState.RUNNING)
+        bar.monitor.stop.assert_not_called()
+        bar.review_window.discard_changes.assert_not_called()
 
     def test_quitting_waits_for_the_scan_in_progress(self):
         app = self.quitting()
@@ -496,7 +531,8 @@ class SettingsMenuTest(Offscreen):
         self.assertTrue(self.bar.review_item.isEnabled())
         self.assertEqual(opened.call_args.args[0].name, scan.name)
         with mock.patch.object(self.bar, "open_review") as opened:
-            self.bar.pdf_saved(scan.pdf)  # the same scan, made again: no new review
+            self.watcher.snapshot = Snapshot(saved=scan.pdf, message="Updated")
+            self.bar.refresh_(None)
         opened.assert_not_called()
 
     def test_review_waits_from_a_new_scans_start_until_its_pdf_is_saved(self):
@@ -548,7 +584,11 @@ class SettingsMenuTest(Offscreen):
         from openscansnap import menubar
 
         target = sane.Target("fujitsu:usb", sane.Model(None))
-        for debug, raw in ((False, None), (True, self.config.RAW_DIR)):
+        for debug, raw, stopped in (
+            (False, None, None),
+            (False, None, OSError("jam")),
+            (True, self.config.RAW_DIR, None),
+        ):
             self.path.write_text(
                 f'version = 3\nout_dir = "/scans"\ndebug = {str(debug).lower()}\n'
                 '[scan]\nmode = "photo"\n'
@@ -558,11 +598,15 @@ class SettingsMenuTest(Offscreen):
                 mock.patch.object(menubar.job, "scan", autospec=True) as scan,
                 mock.patch.object(menubar.job, "finish", autospec=True) as finish,
             ):
-                make_pdf = menubar.scan_with_settings(target, self.store)
+                scan.return_value.stopped = stopped
+                scanned = menubar.scan_with_settings(target, self.store)
+                self.assertEqual(
+                    scanned.feeder_empty, scan.return_value.stopped is None
+                )
                 options, *rest = scan.call_args.args
                 self.assertEqual((options.mode, rest), (ScanMode.PHOTO, [target, raw]))
                 self.path.write_text("version = 3\n")  # changed after the scan
-                make_pdf(print)
+                scanned.make_pdf(print)
                 finish.assert_called_once_with(
                     scan.return_value, Path("/scans"), options, print, self.store.keep
                 )
@@ -894,6 +938,42 @@ class SettingsMenuTest(Offscreen):
         self.assertFalse(scan.folder.exists())
         self.assertFalse(self.bar.review_item.isEnabled())
 
+    def test_startup_waits_for_recovery_before_offering_an_older_scan(self):
+        from openscansnap import menubar, review
+
+        first = self.saved("scan_1")
+        self.store.hold(first)
+        second = self.saved("scan_2")
+        review.write(second, staged_pdf=second.pdf)
+        self.store.release(first)
+        self.watcher.snapshot = Snapshot()  # No scan yet in this session.
+        self.assertIsNone(self.bar.show_reviewable())
+        self.assertFalse(self.bar.review_item.isEnabled())
+        with mock.patch.object(
+            menubar.AppHelper, "callAfter", side_effect=lambda f, *args: f(*args)
+        ):
+            self.bar.prune()
+        self.assertEqual(self.bar.show_reviewable(), second)
+        self.assertTrue(self.bar.review_item.isEnabled())
+
+    def test_recovery_enables_review_only_for_the_last_saved_pdf(self):
+        from openscansnap import menubar, review
+
+        scan = self.saved("scan_1")
+        review.write(scan, staged_pdf=scan.pdf)
+        with mock.patch.object(menubar, "alert"):
+            self.bar.reviewLastScan_(None)
+        self.assertFalse(self.bar.review_item.isEnabled())
+        with mock.patch.object(
+            menubar.AppHelper, "callAfter", side_effect=lambda f, *args: f(*args)
+        ):
+            self.bar.prune()
+            self.assertTrue(self.bar.review_item.isEnabled())
+            self.watcher.snapshot = Snapshot(saved=Path("/tmp/not-kept.pdf"))
+            self.bar.refresh_(None)
+            self.bar.prune()
+            self.assertFalse(self.bar.review_item.isEnabled())
+
     def test_a_drive_that_does_not_answer_is_asked_once(self):
         from openscansnap import menubar
 
@@ -948,42 +1028,14 @@ class SettingsMenuTest(Offscreen):
         self.assertFalse(self.on(self.bar.after_scan))
         self.bar.review_window.show_after_scan.assert_called_with(False)
 
-    def opened(self, stem):
-        """A new scan, opened in the review window, which holds it."""
-        with mock.patch.object(self.bar, "open_review"):
-            scan = self.saved(stem)
-        self.store.hold(scan)
-        self.bar.review_window = mock.Mock(scan=scan)
-        return scan
-
-    def remade(self, scan):
-        """scan's PDF was made again from review."""
-        self.watcher.snapshot = Snapshot(saved=scan.pdf)
+    def test_updating_a_pdf_does_not_offer_a_scan_that_was_not_kept(self):
+        self.saved("scan_1")
+        missing = Path("/tmp/not-kept.pdf")
+        self.watcher.snapshot = Snapshot(saved=missing)
         self.bar.refresh_(None)
-
-    def test_an_older_scan_made_again_leaves_the_latest_to_review(self):
-        first = self.opened("scan_1")
-        with mock.patch.object(self.bar, "open_review"):
-            self.saved("scan_2")  # the first stays, held by its window
-        self.remade(first)
-        self.assertTrue(self.bar.review_item.isEnabled())
-
-    def test_a_scan_made_again_stands_in_for_no_newer_one(self):
-        first = self.opened("scan_1")
-        self.watcher.snapshot = Snapshot(saved=Path("/tmp/not-kept.pdf"))
-        self.bar.refresh_(None)  # a newer scan, its keeping failed
-        self.remade(first)
+        self.watcher.snapshot = Snapshot(saved=missing, message="Updated")
+        self.bar.refresh_(None)
         self.assertFalse(self.bar.review_item.isEnabled())
-
-    def test_an_older_scan_made_again_after_its_window_closed(self):
-        first = self.opened("scan_1")
-        with mock.patch.object(self.bar, "open_review"):
-            self.saved("scan_2")
-        # the window let it go before the menu saw its PDF saved
-        self.store.release(first)
-        self.bar.review_window = mock.Mock(scan=None)
-        self.remade(first)
-        self.assertTrue(self.bar.review_item.isEnabled())
 
     def test_the_windows_checkbox_sets_the_menus_too(self):
         from openscansnap import menubar

@@ -719,8 +719,11 @@ class WifiTest(unittest.TestCase):
 
         def scan(target):
             batch = job.scan(config.default_options(), target)
-            return lambda progress: job.finish(
-                batch, out_dir, config.default_options(), progress
+            return monitor.Scanned(
+                lambda progress: job.finish(
+                    batch, out_dir, config.default_options(), progress
+                ),
+                feeder_empty=batch.stopped is None,
             )
 
         watcher = monitor.Monitor(

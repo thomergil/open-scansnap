@@ -72,7 +72,7 @@ class Snapshot:
     making: int = 0  # PDFs being made or waiting to be
     failure: str = ""  # why a scan or a PDF failed; kept until the next scan
     progress: tuple[int, int] | None = None  # (step, total) of current PDF
-    saved: Path | None = None  # the PDF made last
+    saved: Path | None = None  # last new scan saved, excluding review updates
     via: Via | None = None  # how the scanner is connected; None: it is not
     wifi: "Wifi | None" = None  # the scanner's Wi-Fi settings, read over USB
     identity: "Identity | None" = None  # the scanner's model and firmware
@@ -446,26 +446,31 @@ UNEXPECTED = (
 )
 
 
+@dataclass(frozen=True)
+class Scanned:
+    make_pdf: Callable[[job.Progress], Path]
+    feeder_empty: bool  # A jam can leave paper even when some sides were scanned.
+
+
 class Monitor:
     def __init__(
         self,
         connect: Callable[[], Device],
-        scan: Callable[[sane.Target], Callable[[job.Progress], Path]],
+        scan: Callable[[sane.Target], Scanned],
         poll: float = POLL_SECONDS,
         retry: float = RETRY_SECONDS,
     ):
         """connect opens the scanner (raising saneapi.SaneError, or
         sane.ScanError when it is not set up). scan takes the sheets in from
-        the scanner it is given and returns what makes their PDF: a call
-        that returns the PDF, telling its progress as it goes
-        (job.Progress). Both raise sane.ScanError for problems the user can
+        the scanner it is given and returns the PDF job and whether
+        the feeder emptied. Both raise sane.ScanError for problems the user can
         fix."""
         self._connect, self._scan = connect, scan
         self._device: Device | None = None  # the open scanner; its thread's own
         self._last: dict[str, int] | None = None  # its sensors' last reading
         self._target: sane.Target | None = None  # the scanner last opened
         self._why = "at start"  # reason for the next connection, for the log
-        self._pdfs: queue.Queue[tuple[Callable[[job.Progress], Path], Future]] = (
+        self._pdfs: queue.Queue[tuple[Callable[[job.Progress], Path], Future, bool]] = (
             queue.Queue()
         )
         self._maker = threading.Thread(target=self._make_pdfs, name="pdf", daemon=True)
@@ -509,7 +514,9 @@ class Monitor:
         self._wake.set()
         return future
 
-    def queue_pdf(self, make_pdf: Callable[[job.Progress], Path]) -> Future[Path]:
+    def queue_pdf(
+        self, make_pdf: Callable[[job.Progress], Path], *, new_scan: bool = False
+    ) -> Future[Path]:
         """Queue make_pdf to run on the PDF thread after earlier jobs.
 
         Jobs come from scans or from review.Store.make_pdf. The future holds
@@ -521,7 +528,7 @@ class Monitor:
             self._snapshot = replace(self._snapshot, making=ahead + 1)
         if ahead:
             log.info("PDF waits for %d made before it", ahead)
-        self._pdfs.put((make_pdf, future))
+        self._pdfs.put((make_pdf, future, new_scan))
         return future
 
     def refresh_wifi(self, device: Device) -> None:
@@ -569,8 +576,6 @@ class Monitor:
             self._disconnected(State.OFFLINE, "")
             self._why = "to the scanner chosen"
         if self._requested.is_set() and self._target is not None:
-            self._release()
-            self._why = "after the scan"
             self._run_scan()
             return
         if self._device is None:
@@ -677,9 +682,17 @@ class Monitor:
             self._requested.set()
 
     def _run_scan(self) -> None:
-        self._set(state=State.SCANNING, message="", failure="")
+        # Closing can outlast the wait in stop(). Quit must already see the scan.
+        with self._lock:
+            if self._stopping.is_set():
+                return
+            self._snapshot = replace(
+                self._snapshot, state=State.SCANNING, message="", failure=""
+            )
         try:
-            make_pdf = self._scan(self._target)
+            self._release()
+            self._why = "after the scan"
+            scanned = self._scan(self._target)
         except sane.NoPaper as e:
             self._set(state=State.READY, message=str(e))
         except sane.ScanError as e:
@@ -691,9 +704,12 @@ class Monitor:
             told = f"Scanning failed: {e}"
             self._set(state=State.READY, message=told, failure=told)
         else:
+            if scanned.feeder_empty:
+                # Paper can arrive before the first poll. Ignore a held button.
+                self._last = {PAPER: 0, SCAN_BUTTON: 1}
             # its PDF counted before the scanning stops: no snapshot between
             # shows the app idle (the menu would offer the scan it replaces)
-            self.queue_pdf(make_pdf)
+            self.queue_pdf(scanned.make_pdf, new_scan=True)
             self._set(state=State.READY)  # until the next reading says otherwise
         finally:
             self._requested.clear()  # with those made during the scan: a double click
@@ -708,7 +724,7 @@ class Monitor:
         # Its children inherit this thread's mask. The main thread handles quit.
         signal.pthread_sigmask(signal.SIG_BLOCK, sane.QUIT_SIGNALS)
         while True:
-            make_pdf, future = self._pdfs.get()
+            make_pdf, future, new_scan = self._pdfs.get()
             if not future.set_running_or_notify_cancel():  # cancelled while waiting
                 with self._lock:
                     self._snapshot = replace(
@@ -738,7 +754,7 @@ class Monitor:
                     failure=failure or self._snapshot.failure,
                     making=self._snapshot.making - 1,
                     progress=None,
-                    saved=saved or self._snapshot.saved,
+                    saved=saved if new_scan and saved else self._snapshot.saved,
                 )
             if error is None:
                 future.set_result(saved)

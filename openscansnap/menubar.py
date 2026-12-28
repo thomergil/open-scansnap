@@ -19,7 +19,7 @@ import sys
 import textwrap
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from enum import Enum, StrEnum, auto
 from pathlib import Path
 from typing import NamedTuple
@@ -407,10 +407,8 @@ def can_scan(snapshot: Snapshot) -> bool:
 
 
 class QuitState(Enum):
-    """The quit's progress: not begun, finishing the scan and PDFs in
-    progress, or done."""
-
     RUNNING = auto()
+    UPDATING = auto()  # Keep the scanner available if the review update fails.
     FINISHING = auto()
     DONE = auto()
 
@@ -621,12 +619,10 @@ class MenuBar(NSObject):
         self = objc.super(MenuBar, self).init()  # noqa: PLW0642 - PyObjC's init pattern
         self.monitor, self.settings, self.store = watcher, settings, store
         self.review_window = None  # opened after a scan, or from the menu
-        latest = store.latest()
-        self.reviewed = latest.name if latest else None  # the scan shown last
         self.seen: Snapshot | None = None  # the snapshot shown; None before the first
         self.quit_state = QuitState.RUNNING
         self.quitting_since = 0.0  # time.monotonic() when quitting began
-        self.pruned = time.monotonic()  # when the scans kept were last checked
+        self.pruned = float("-inf") if store.needs_recovery() else time.monotonic()
         self.pruning: threading.Thread | None = None
         # macOS asked to quit (applicationShouldTerminate_) and waits for
         # replyToApplicationShouldTerminate_ once the quit is done
@@ -663,9 +659,7 @@ class MenuBar(NSObject):
         # what the scanner can do now
         self.scan_item = self.add(menu, TEXT["scan"], "scan:")
         self.review_item = self.add(menu, TEXT["review"], "reviewLastScan:")
-        # a scan is there to review; the item also waits while one is made
-        self.reviewable = latest is not None
-        self.review_item.setEnabled_(self.reviewable)
+        self.show_reviewable()
         self.password_item = self.add(menu, TEXT["password"], "enterPassword:")
         self.wifi_item = self.add(menu, TEXT["wifi"], "setUpWifi:")
         self.find_item = self.add(menu, TEXT["find"], "findScanner:")
@@ -864,6 +858,20 @@ class MenuBar(NSObject):
 
     def refresh_(self, _timer) -> None:
         self.quit_if_signalled()
+        if self.quit_state == QuitState.UPDATING:
+            # The PDF thread can finish before the window applies its result.
+            if self.review_window.updating is not None:
+                return
+            if self.review_window.has_changes():
+                self.quit_state = QuitState.RUNNING
+                quit_on_signals()
+                if self.reply_when_done:
+                    self.reply_when_done = False
+                    NSApplication.sharedApplication().replyToApplicationShouldTerminate_(
+                        False
+                    )
+                return
+            self.begin_quitting()
         snapshot = self.monitor.snapshot
         if self.quit_state == QuitState.FINISHING:
             self.finish_quitting(snapshot)
@@ -902,25 +910,24 @@ class MenuBar(NSObject):
 
     @objc.python_method
     def pdf_saved(self, pdf: Path) -> None:
-        """pdf was saved. When it is a new scan's, the scan opens for review
-        if the setting says so and no other scan has changes still open; a
-        PDF made again only refreshes the menu. A scan that could not be kept
-        for review leaves nothing to review: no older scan stands in for it."""
+        """A new scan that could not be kept leaves nothing to review."""
         window = self.review_window
         latest = self.store.latest()
-        new = latest is not None and latest.pdf == pdf and latest.name != self.reviewed
-        if not new and any(scan.pdf == pdf for scan in self.store.scans()):
-            return  # a scan made again from review: what there is to review stays
-        self.reviewable = new  # a new scan not kept leaves nothing to review
-        if not new:
+        self.reviewable = latest is not None and latest.pdf == pdf
+        if not self.reviewable:
             return
-        self.reviewed = latest.name
         if self.settings.review_after_scan and not (window and window.has_changes()):
             self.open_review(latest)
 
     @objc.python_method
     def open_review(self, scan: review.Scan) -> None:
-        if self.review_window is None:
+        window = self.review_window
+        # The closed window's timer keeps its scan until the update finishes.
+        if window is None or (
+            window.closed
+            and window.updating is not None
+            and window.scan.name != scan.name
+        ):
             self.review_window = (
                 ReviewWindow.alloc().initWithStore_monitor_setAfterScan_(
                     self.store,
@@ -931,9 +938,8 @@ class MenuBar(NSObject):
         self.review_window.show(scan, self.settings.review_after_scan)
 
     def reviewLastScan_(self, _sender) -> None:
-        latest = self.store.latest()
+        latest = self.show_reviewable()
         if latest is None:
-            self.show_reviewable(False)
             alert(TEXT["nothing_kept"], TEXT["nothing_kept_detail"])
             return
         self.open_review(latest)
@@ -954,16 +960,20 @@ class MenuBar(NSObject):
     @objc.python_method
     def prune(self) -> None:
         clear_review(self.store)
-        AppHelper.callAfter(self.show_reviewable, self.store.latest() is not None)
+        AppHelper.callAfter(self.show_reviewable)
 
     @objc.python_method
-    def show_reviewable(self, there: bool) -> None:
-        """Whether the last scan is still there to review. A scan that was not
-        kept leaves nothing, though an older one may be held open."""
-        self.reviewable = self.reviewable and there
-        self.review_item.setEnabled_(
-            self.reviewable and not working(self.monitor.snapshot)
+    def show_reviewable(self) -> review.Scan | None:
+        """Check the local record again. A scan may have finished during pruning."""
+        snapshot = self.monitor.snapshot
+        # At startup the newest scan may still be waiting for recovery.
+        waiting = snapshot.saved is None and self.store.needs_recovery()
+        latest = None if waiting else self.store.latest()
+        self.reviewable = latest is not None and (
+            snapshot.saved is None or latest.pdf == snapshot.saved
         )
+        self.review_item.setEnabled_(self.reviewable and not working(snapshot))
+        return latest if self.reviewable else None
 
     @objc.python_method
     def show_icon(self, icon: Icon, *, busy: bool) -> None:
@@ -1273,7 +1283,7 @@ class MenuBar(NSObject):
     def quit_(self, _sender) -> None:
         """Quit once the scan in progress is taken in, and the scans taken in
         have their PDFs; changes under review are dropped only if the user
-        agrees. Once quitting has begun, it goes on as it is."""
+        agrees. Cancel the quit if the update leaves unsaved changes."""
         if self.quit_state == QuitState.RUNNING and self.begin_quitting():
             self.refresh_(None)  # nothing in progress: quits now
 
@@ -1299,21 +1309,26 @@ class MenuBar(NSObject):
         the user keeps changes under review instead."""
         quit_at_once_on_signals()
         reviewing = self.review_window
-        if reviewing and reviewing.has_changes():
+        updating = reviewing is not None and reviewing.updating is not None
+        if reviewing and not updating and reviewing.has_changes():
             tell(TEXT["quit_review"])
             NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
             if not reviewing.discard_changes():
                 tell(TEXT["quit_kept"])
                 quit_on_signals()
                 return False
+        if self.quit_state == QuitState.RUNNING:
+            self.quitting_since = time.monotonic()
+            snapshot = self.monitor.snapshot
+            pdfs = snapshot.making + (snapshot.state == State.SCANNING)
+            log.info("quitting; PDFs to finish first: %d", pdfs)
+            if pdfs:
+                finishing = TEXT["finishing"].format(n=pdfs, s="" if pdfs == 1 else "s")
+                tell(f"{finishing} {TEXT['quit_force']}")
+        if updating:
+            self.quit_state = QuitState.UPDATING
+            return True
         self.window.orderOut_(None)
-        snapshot = self.monitor.snapshot
-        pdfs = snapshot.making + (snapshot.state == State.SCANNING)
-        log.info("quitting; PDFs to finish first: %d", pdfs)
-        if pdfs:
-            finishing = TEXT["finishing"].format(n=pdfs, s="" if pdfs == 1 else "s")
-            tell(f"{finishing} {TEXT['quit_force']}")
-        self.quitting_since = time.monotonic()
         self.monitor.stop(QUIT_WAIT_SECONDS)
         self.quit_state = QuitState.FINISHING
         return True
@@ -1409,18 +1424,20 @@ def shimmer_frames(icon: NSImage) -> list[NSImage]:
     return [shimmer(icon, -edge + i * step) for i in range(1, SHIMMER_FRAMES + 1)]
 
 
-def scan_with_settings(
-    target: sane.Target, store: review.Store
-) -> Callable[[job.Progress], Path]:
+def scan_with_settings(target: sane.Target, store: review.Store) -> monitor.Scanned:
     """Take the sheets in from the scanner target; return what makes their
     PDF, with the settings of when they were scanned, and keeps the scan in
     store for review."""
     settings = config.load()  # the file may have changed since the app started
     keep_raw = config.RAW_DIR if settings.debug else None
     batch = job.scan(settings.options, target, keep_raw)
-    return lambda progress: job.finish(
-        batch, settings.out_dir, settings.options, progress, store.keep
-    )
+
+    def make_pdf(progress: job.Progress) -> Path:
+        return job.finish(
+            batch, settings.out_dir, settings.options, progress, store.keep
+        )
+
+    return monitor.Scanned(make_pdf, feeder_empty=batch.stopped is None)
 
 
 def clear_review(store: review.Store) -> None:
@@ -1513,7 +1530,8 @@ def main() -> None:
     if configured is not None:  # else the search for it asks
         request_local_network(configured.host)
     store = review.Store(config.REVIEW_DIR)
-    clear_review(store)  # before any scan
+    if not store.needs_recovery():
+        clear_review(store)  # Interrupted updates need the background prune thread.
     watcher = monitor.Monitor(
         monitor.Connector(), functools.partial(scan_with_settings, store=store)
     )

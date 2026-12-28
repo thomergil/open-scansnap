@@ -2,6 +2,13 @@
 the fake scanner."""
 
 import pytest
+from hypothesis import settings
+
+# Tests write files, so a busy machine can exceed the default deadline.
+settings.register_profile(
+    "tests", max_examples=50, stateful_step_count=10, deadline=None
+)
+settings.load_profile("tests")
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:

@@ -8,6 +8,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from hypothesis import example, given
+from hypothesis import strategies as st
+
 from openscansnap import discovery, monitor, sane, saneapi, scanner
 from openscansnap.monitor import Monitor, State, Via
 
@@ -78,7 +81,7 @@ class Harness:
         self.scan_gate.wait()
         if isinstance(self.scan_result, Exception):
             raise self.scan_result
-        return self.make_pdf
+        return monitor.Scanned(self.make_pdf, feeder_empty=self.scan_result is None)
 
     def make_pdf(self, progress):
         progress(1, 1)
@@ -620,11 +623,20 @@ class MonitorTest(unittest.TestCase):
             )
         self.assertEqual(done.saved, Path("first.pdf"))
 
+    def test_a_review_update_cannot_hide_a_new_scan_between_menu_refreshes(self):
+        harness = Harness()
+        watcher = self.watch(harness)
+        self.wait_for(watcher, lambda s: s.state == State.PAPER)
+        watcher.request_scan()
+        self.wait_for(watcher, lambda s: s.saved == harness.pdf_result)
+        watcher.queue_pdf(lambda progress: Path("earlier.pdf")).result(SECONDS)
+        self.assertEqual(watcher.snapshot.saved, harness.pdf_result)
+
     def test_a_queued_pdf_hands_back_what_it_made(self):
         watcher = self.watch(Harness([PAPER]))
         made = watcher.queue_pdf(lambda progress: Path("again.pdf"))
         self.assertEqual(made.result(SECONDS), Path("again.pdf"))
-        self.wait_for(watcher, lambda s: s.saved == Path("again.pdf") and s.making == 0)
+        self.assertIsNone(watcher.snapshot.saved)
 
         def fail(progress):
             raise sane.ScanError("Every page is left out")
@@ -672,13 +684,73 @@ class MonitorTest(unittest.TestCase):
         done = self.wait_for(watcher, lambda s: s.making == 0)
         self.assertEqual(done.message, "Saved scan.pdf")
 
+    def test_quit_sees_a_scan_while_the_connection_closes(self):
+        harness = Harness()
+        closing, resume = threading.Event(), threading.Event()
+        watcher = self.watch(harness)
+        self.wait_for(watcher, lambda s: s.state == State.PAPER)
+        self.addCleanup(resume.set)
+
+        def close():
+            closing.set()
+            resume.wait(SECONDS)
+
+        harness.opened[0].close = close
+        watcher.request_scan()
+        self.assertTrue(closing.wait(SECONDS))
+        watcher.stop(0)
+        self.assertEqual(watcher.snapshot.state, State.SCANNING)
+        resume.set()
+        self.wait_for(watcher, lambda s: s.saved == harness.pdf_result)
+
+    def test_a_scan_cannot_start_once_quit_has_seen_idle(self):
+        harness = Harness()
+        entered, resume = threading.Event(), threading.Event()
+        watcher = self.watch(harness)
+        self.addCleanup(resume.set)
+        self.wait_for(watcher, lambda s: s.state == State.PAPER)
+        run_scan = watcher._run_scan
+
+        def paused():
+            entered.set()
+            resume.wait(SECONDS)
+            run_scan()
+
+        watcher._run_scan = paused
+        watcher.request_scan()
+        self.assertTrue(entered.wait(SECONDS))
+        watcher.stop(0)
+        self.assertEqual(watcher.snapshot.state, State.PAPER)
+        resume.set()
+        watcher.stop(SECONDS)
+        self.assertEqual(harness.scans, [])
+
+    def test_a_failed_close_ends_the_scan_request(self):
+        harness = Harness()
+        watcher = Monitor(harness.connect, harness.scan, poll=0)
+        watcher._turn()
+        harness.opened[0].close = mock.Mock(side_effect=OSError("close failed"))
+        watcher.request_scan()
+        with self.assertLogs("openscansnap.monitor", "ERROR"):
+            watcher._turn()
+        self.assertIn("close failed", watcher.snapshot.failure)
+        self.assertNotEqual(watcher.snapshot.state, State.SCANNING)
+        watcher._turn()
+        self.assertEqual(harness.scans, [])
+
     def test_a_scans_pdf_is_counted_before_its_scanning_ends(self):
         # no snapshot between shows the app idle: the menu would offer to
         # review the scan this one replaces
         harness = Harness([PAPER])
         harness.pdf_gate.clear()  # the PDF waits
-        seen = []
+        harness.scan_gate.clear()
         watcher = self.watch(harness)
+        self.addCleanup(harness.scan_gate.set)
+        self.addCleanup(harness.pdf_gate.set)
+        self.wait_for(watcher, lambda s: s.state == State.PAPER)
+        watcher.request_scan()
+        self.assertTrue(harness.scanning.wait(SECONDS))
+        seen = [watcher.snapshot]
         set_snapshot = watcher._set
 
         def recorded(**changes):
@@ -686,14 +758,9 @@ class MonitorTest(unittest.TestCase):
             seen.append(watcher.snapshot)
 
         watcher._set = recorded
-        self.wait_for(watcher, lambda s: s.state == State.PAPER)
-        watcher.request_scan()
+        harness.scan_gate.set()
         self.wait_for(watcher, lambda s: s.making == 1 and s.state != State.SCANNING)
-        began = next(i for i, s in enumerate(seen) if s.state == State.SCANNING)
-        self.assertTrue(
-            all(s.state == State.SCANNING or s.making for s in seen[began:])
-        )
-        harness.pdf_gate.set()
+        self.assertTrue(all(s.state == State.SCANNING or s.making for s in seen))
 
     def test_unexpected_scan_failure_is_shown(self):
         harness = Harness([PAPER], scan_result=RuntimeError("boom"))
@@ -701,6 +768,41 @@ class MonitorTest(unittest.TestCase):
         with self.assertLogs("openscansnap.monitor", "ERROR"):
             watcher.request_scan()
             self.wait_for(watcher, lambda s: s.message == "Scanning failed: boom")
+
+    @given(
+        st.lists(
+            st.sampled_from(["immediate", "held", "later"]), min_size=1, max_size=10
+        )
+    )
+    @example(["immediate", "held", "later"])
+    def test_each_reload_counts_once(self, reloads):
+        harness = Harness([NO_PAPER, PAPER])
+        watcher = Monitor(harness.connect, harness.scan, poll=0)
+        watcher._turn()
+        watcher._turn()
+        for loads, timing in enumerate(reloads, 2):
+            watcher.request_scan()
+            watcher._turn()
+            if timing == "later":
+                harness.readings = [NO_PAPER]
+                watcher._turn()
+            harness.readings = [PRESSED if timing == "held" else PAPER, PAPER]
+            watcher._turn()
+            watcher._turn()
+            self.assertEqual(watcher.snapshot.paper_loads, loads)
+            self.assertEqual(len(harness.scans), loads - 1)
+
+    def test_paper_left_after_a_failed_scan_is_not_a_reload(self):
+        for result in (sane.ScanError("jam"), "partial"):
+            with self.subTest(result=result):
+                harness = Harness([PAPER], scan_result=result)
+                watcher = Monitor(harness.connect, harness.scan, poll=0)
+                watcher._turn()
+                watcher.request_scan()
+                watcher._turn()
+                watcher._turn()
+                self.assertEqual(watcher.snapshot.paper_loads, 0)
+                self.assertEqual(watcher.snapshot.making, int(result == "partial"))
 
     def test_new_paper_is_counted_once(self):
         harness = Harness([NO_PAPER, PAPER, PAPER, NO_PAPER, NO_PAPER])

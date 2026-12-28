@@ -446,6 +446,44 @@ class ReviewWindowTest(Offscreen):
         self.assertIsNone(self.window.scan)
         self.assertEqual(self.window.table.numberOfRows(), 0)
 
+    def test_a_new_scan_opens_while_the_closed_review_finishes_saving(self):
+        from types import SimpleNamespace
+
+        from openscansnap import menubar, reviewwindow
+
+        self.select(0)
+        self.choose(LEAVE_OUT)
+        self.window.updatePdf_(None)
+        self.window.window.performClose_(None)
+        newer = test_review.keep(self.store, self.store.root.parent, "scan_2")
+        bar = SimpleNamespace(
+            review_window=self.window,
+            monitor=self.watcher,
+            store=self.store,
+            settings=SimpleNamespace(review_after_scan=True),
+        )
+        bar.open_review = lambda scan: menubar.MenuBar.open_review(bar, scan)
+        other = reviewwindow.ReviewWindow.alloc().initWithStore_monitor_setAfterScan_(
+            self.store, self.watcher, self.after_scan
+        )
+        other.window.setAlphaValue_(0.0)
+        self.addCleanup(other.window.orderOut_, None)
+        with mock.patch.object(menubar, "ReviewWindow") as kind:
+            kind.alloc.return_value.initWithStore_monitor_setAfterScan_.return_value = (
+                other
+            )
+            menubar.MenuBar.pdf_saved(bar, newer.pdf)
+        self.assertEqual(bar.review_window.scan.name, newer.name)
+        self.assertFalse(self.window.window.isVisible())
+        self.store.prune()
+        self.assertTrue(self.scan.folder.exists())
+        with mock.patch.object(self.store, "make_pdf", return_value=self.scan.pdf):
+            self.pdf_thread.run()
+        self.window.check_(None)
+        self.store.prune()
+        self.assertFalse(self.scan.folder.exists())
+        self.assertEqual(bar.review_window.scan.name, newer.name)
+
     def test_closed_while_updating_no_rows_are_left_when_done(self):
         self.select(0)
         self.choose(ScanMode.GRAY)

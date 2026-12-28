@@ -15,6 +15,8 @@ from unittest import mock
 import numpy as np
 import pypdfium2
 import test_sheet
+from hypothesis import example, given
+from hypothesis import strategies as st
 from PIL import Image, ImageDraw
 
 from openscansnap import config, files, job, pages, pdf, review, sane, showthrough
@@ -587,7 +589,62 @@ class MakePdfTest(StoredScan):
         self.assertTrue(kept.pdf.is_symlink())
         self.assertEqual(moved.read_bytes(), b"the first PDF")
 
-    def test_a_record_that_cannot_follow_its_pdf_stays_as_it_was(self):
+    @given(
+        st.lists(
+            st.sampled_from(["start", "staged", "replaced", "done"]),
+            min_size=1,
+            max_size=5,
+        )
+    )
+    @example(["replaced", "staged", "done"])
+    @example(["replaced", "start", "replaced"])
+    def test_restart_recovers_the_choices_in_the_pdf(self, interruptions):
+        replace_with = files.replace_with
+
+        def interrupt(path, write):
+            if point == "staged":
+                write(self.tmp / "next.pdf")
+            elif point == "replaced":
+                replace_with(path, write)
+            raise SystemExit
+
+        with tempfile.TemporaryDirectory(dir=self.tmp) as folder:
+            root = Path(folder) / "review"
+            store = review.Store(root)
+            scan = keep(store, Path(folder), sides=3)
+            expected, content = (1, 2), b"the first PDF"
+            for point in interruptions:
+                selected = [2] if expected == (1, 2) else [1, 2]
+                with mock.patch.object(pdf, "write", side_effect=write_pdf):
+                    if point == "done":
+                        store.make_pdf(scan, scan.scan_recipes, selected)
+                    else:
+                        with (
+                            mock.patch.object(files, "replace_with", interrupt),
+                            self.assertRaises(SystemExit),
+                        ):
+                            store.make_pdf(scan, scan.scan_recipes, selected)
+                store = review.Store(root)
+                store.prune()
+                scan = store.latest()
+                if point in ("replaced", "done"):
+                    expected = tuple(selected)
+                    content = b"one page" if len(selected) == 1 else b"pages"
+                self.assertEqual(scan.pdf.read_bytes(), content)
+                self.assertEqual(scan.pages, expected)
+
+    def test_a_failed_pending_write_leaves_the_pdf_alone(self):
+        kept = self.keep(sides=3)
+        with (
+            mock.patch.object(pdf, "write", side_effect=write_pdf),
+            mock.patch.object(review, "write", side_effect=OSError("disk full")),
+            self.assertRaisesRegex(sane.ScanError, "disk full"),
+        ):
+            self.store.make_pdf(kept, kept.scan_recipes, [2])
+        self.assertEqual(kept.pdf.read_bytes(), b"the first PDF")
+        self.assertEqual(self.store.latest(), kept)
+
+    def test_the_pending_record_survives_a_failed_rename(self):
         kept = self.keep()
         replace_file = os.replace
 
@@ -605,7 +662,19 @@ class MakePdfTest(StoredScan):
             self.store.make_pdf(kept, self.changed(kept, side_2=ScanMode.GRAY), [1, 2])
         self.assertEqual(raised.exception.path, kept.pdf)
         self.assertEqual(kept.pdf.read_bytes(), b"pages")
-        self.assertEqual(review.read(kept.folder), kept)  # Record unchanged.
+        self.assertTrue(self.store.needs_recovery())
+        with mock.patch.object(review, "pdf_digest") as digest:
+            self.assertIsNone(self.store.latest())
+            self.assertIsNone(self.store.hold(kept))
+            digest.assert_not_called()
+        self.store.prune()
+        recovered = review.read(kept.folder)
+        self.assertEqual(recovered.pages, (1, 2))
+        self.assertEqual(recovered.sides[1].recipe.options.mode, ScanMode.GRAY)
+        self.assertFalse(self.store.needs_recovery())
+        kept.pdf.unlink()
+        self.store.prune()
+        self.assertFalse(kept.folder.exists())
 
 
 def write_pdf(pages, path, options):

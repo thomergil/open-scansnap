@@ -395,19 +395,26 @@ def _finish(
     return path
 
 
-def make_pdf(pages: list[SideResult], path: Path) -> None:
-    """Write pages to a PDF that atomically replaces the existing file path.
-
-    OCR uses every language told on the pages (pdf_languages)."""
+def make_pdf(
+    pages: list[SideResult],
+    path: Path,
+    *,
+    before_replace: Callable[[Path], None] | None = None,
+) -> None:
+    """Write the PDF, let before_replace inspect it, then replace path."""
     # Pages differ only in mode, remove_blank and language, so the first
     # page's options decide the other PDF settings.
     options = replace(
         pages[0].recipe.options,
         language=pdf_languages([page.recipe.told for page in pages]),
     )
-    files.replace_with(
-        path, lambda new: pdf.write([page.page for page in pages], new, options)
-    )
+
+    def write(new: Path) -> None:
+        pdf.write([page.page for page in pages], new, options)
+        if before_replace is not None:
+            before_replace(new)
+
+    files.replace_with(path, write)
 
 
 def describe(error: Exception) -> str:

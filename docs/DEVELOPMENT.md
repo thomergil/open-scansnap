@@ -250,6 +250,29 @@ without hardware. Tests report missing prerequisites and skip. Wi-Fi tests
 need SANE built into `sane-prefix/`. Page and PDF tests need Tesseract and
 `pdftotext` (poppler).
 
+### Testing event order
+
+Use [Hypothesis](https://hypothesis.readthedocs.io/) to vary the order of
+events on the real code. See the feeder tests in `test_monitor.py` and the
+restart test in `test_review.py`. Keep a failing sequence as an `@example`
+or an ordinary regression test. To repeat the same Hypothesis examples with the same
+code and dependencies, run `CI=1 uv run pytest`.
+
+[Alloy](https://alloytools.org/) checks a model of a design or of several
+threads up to a chosen number of steps. Keep the model in the issue and
+reproduce any failure in Python. To run the models in
+[#17](https://github.com/thomergil/open-scansnap/issues/17) and
+[#20](https://github.com/thomergil/open-scansnap/issues/20), save each as
+a separate `.als` file. With Java 17 or later and the Alloy 6.2.0 distribution
+from Maven Central, run this once per model in a fresh output directory.
+
+```sh
+java -jar org.alloytools.alloy.dist-6.2.0.jar exec -o out -c '*' -t text MODEL.als
+```
+
+A `run` should find an example (SAT). For a `check`, SAT means a counterexample
+and UNSAT means none within the bounds.
+
 ## Credits
 
 See the protocol and software credits in the [README](../README.md#credits).

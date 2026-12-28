@@ -18,11 +18,13 @@ Folders are private to the current user.
 
 import contextlib
 import errno
+import hashlib
 import json
 import logging
 import math
 import os
 import shutil
+import stat
 import tempfile
 import threading
 import time
@@ -40,6 +42,7 @@ from .options import Options, ScanMode
 log = logging.getLogger(__name__)
 
 RECORD = "scan.json"
+PENDING = "pending.json"
 SIDES, PAGES, THUMBS, PAINT = "sides", "pages", "thumbs", "paint"
 SIDE_NAME, THUMB_NAME = "{:04d}.png", "{:04d}.png"
 NEW_PREFIX = ".new-"  # being written or removed: not a scan in the store
@@ -184,6 +187,7 @@ class Store:
     def __init__(self, root: Path):
         self.root = root
         self._lock = threading.Lock()
+        self._updating = threading.Lock()  # Only the PDF and prune threads take this.
         self._held: set[str] = set()
         self._new: set[str] = set()  # folders that keep is still writing
         self._unreadable: set[str] = set()  # folders the log names already
@@ -201,14 +205,24 @@ class Store:
         scans = self.scans()
         return newest(scans)
 
-    def scans(self) -> list[Scan]:
-        """Every scan in the store; a folder that cannot be read is skipped,
-        and logged once: the app looks every minute."""
+    def needs_recovery(self) -> bool:
+        return any((folder / PENDING).exists() for folder in self._folders())
+
+    def scans(self, *, recover: bool = False) -> list[Scan]:
+        """Skip unfinished updates unless a worker can recover them.
+        Log unreadable records once because the app checks every minute."""
         found: list[Scan] = []
         for folder in self._folders():
             if folder.name.startswith(NEW_PREFIX):
                 continue
             try:
+                if (folder / PENDING).exists():
+                    if not recover or not self._updating.acquire(blocking=False):
+                        continue
+                    try:
+                        settle(folder)
+                    finally:
+                        self._updating.release()
                 found.append(read(folder))
             except Exception as e:  # noqa: BLE001 - a damaged record is skipped, not fatal
                 if folder.name not in self._unreadable:
@@ -298,7 +312,7 @@ class Store:
         cannot be read (a later version of the app may read it); what cannot
         be removed is logged and left. The PDFs are looked at outside the
         lock: a slow drive does not hold up hold."""
-        scans = self.scans()
+        scans = self.scans(recover=True)
         present = {scan.name for scan in scans if pdf_may_exist(scan.pdf)}
         with self._lock:
             kept = [scan for scan in scans if scan.name in present]
@@ -336,13 +350,14 @@ class Store:
         recipes has one recipe per side, in order. in_pdf lists the side
         numbers to include, in order. Rebuild damaged entries before
         replacing the PDF. If any selected side comes out blank, keep
-        the previous PDF. Update the record after the PDF is saved.
+        the previous PDF. Write the pending record before replacing the PDF,
+        then rename it to scan.json.
 
         Raises sane.ScanError, leaving the PDF unchanged, when the PDF was
         moved or deleted, no page would remain, or building fails. If the
         replace lost the old PDF and could not put it back, the message
         says where to look for both (files.replace_with). Raises
-        job.PdfSaved when the PDF was updated but the record was not."""
+        job.PdfSaved if the PDF was replaced but the rename failed."""
         changed = ", ".join(
             f"side {n}: {recipe.options.mode}"
             for n, (recipe, scan_recipe) in enumerate(
@@ -357,6 +372,7 @@ class Store:
                 f"making the PDF of sides {list(in_pdf)}"
                 + (f", stored as chosen ({changed})" if changed else ""),
             ),
+            self._updating,
         ):
             return self._make_pdf(scan, recipes, in_pdf, progress)
 
@@ -397,13 +413,21 @@ class Store:
                         f"Side {number} came out blank. The PDF is unchanged."
                     )
                 sides[number - 1] = made
-            job.make_pdf([sides[n - 1] for n in pages_in], pdf)
+            updated = replace(scan, sides=tuple(sides), pages=pages_in)
+            if (scan.folder / PENDING).exists():
+                # A previous update may have replaced the PDF but not the record.
+                settle(scan.folder)
+            job.make_pdf(
+                [sides[n - 1] for n in pages_in],
+                pdf,
+                before_replace=lambda new: write(updated, staged_pdf=new),
+            )
         except sane.ScanError:
             raise
         except Exception as e:
             raise sane.ScanError(job.describe(e)) from e
         try:
-            write(replace(scan, sides=tuple(sides), pages=pages_in))
+            os.replace(scan.folder / PENDING, scan.folder / RECORD)
         except OSError as e:
             log.exception("the PDF is updated, but not its review")
             raise job.PdfSaved(
@@ -774,7 +798,17 @@ def newest(scans: list[Scan]) -> Scan | None:
     )
 
 
-def write(scan: Scan) -> None:
+def pdf_digest(path: Path) -> str:
+    # Avoid blocking on a FIFO before fstat. file_digest needs a blocking stream.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("Not a regular PDF file")
+        os.set_blocking(fd, True)
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def write(scan: Scan, *, staged_pdf: Path | None = None) -> None:
     record = {
         "layout": LAYOUT,
         config.VERSION_KEY: config.FORMAT,  # of the options; none before 0.1.2
@@ -788,8 +822,12 @@ def write(scan: Scan) -> None:
         "pages": list(scan.pages),
         "scan_pages": list(scan.scan_pages),
     }
+    name = RECORD
+    if staged_pdf is not None:
+        record["pdf_sha256"] = pdf_digest(staged_pdf)
+        name = PENDING
     files.replace_file(
-        scan.folder / RECORD, json.dumps(record, indent=1).encode(), files.PRIVATE_FILE
+        scan.folder / name, json.dumps(record, indent=1).encode(), files.PRIVATE_FILE
     )
 
 
@@ -812,7 +850,7 @@ def side_record(result: job.SideResult, scan_recipe: job.Recipe) -> dict:
 def check_files(folder: Path) -> None:
     if any(
         (folder / part).is_symlink()
-        for part in ("", SIDES, PAGES, THUMBS, PAINT, RECORD)
+        for part in ("", SIDES, PAGES, THUMBS, PAINT, RECORD, PENDING)
     ):
         raise ValueError(f"{folder.name} holds a link")
 
@@ -827,11 +865,41 @@ def page_numbers(numbers: list, count: int) -> tuple[int, ...]:
     return tuple(numbers)
 
 
+def settle(folder: Path) -> None:
+    """Resolve an interrupted update on a worker before reusing pending.json."""
+    pending = folder / PENDING
+    check_files(folder)
+    try:
+        data = pending.read_text()
+    except FileNotFoundError:
+        return
+    current = read_record(folder, json.loads((folder / RECORD).read_text()))
+    proposed = json.loads(data)
+    updated = read_record(folder, proposed)
+    if updated.pdf != current.pdf or updated.made != current.made:
+        raise ValueError("Pending review belongs to another scan")
+    try:
+        matches = pdf_digest(current.pdf) == proposed["pdf_sha256"]
+    except FileNotFoundError:
+        if pdf_may_exist(current.pdf):
+            raise  # The drive is unavailable. Keep both records for the next try.
+        matches = False
+    if matches:
+        os.replace(pending, folder / RECORD)
+    else:
+        pending.unlink()
+
+
 def read(folder: Path) -> Scan:
     """Only complete, recognized records can be opened or pruned."""
     check_files(folder)
+    if (folder / PENDING).exists():
+        raise ValueError("Review update unfinished")
+    return read_record(folder, json.loads((folder / RECORD).read_text()))
+
+
+def read_record(folder: Path, record: dict) -> Scan:
     where = str(folder / RECORD)
-    record = json.loads((folder / RECORD).read_text())
     if not isinstance(record, dict):
         raise TypeError(f"{folder.name}: {RECORD} holds no record")
     written = record.get(config.VERSION_KEY, 1)
